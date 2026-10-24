@@ -191,9 +191,14 @@ func parse(cmd Command, args []string) (Parsed, bool, string) {
 			unknown = append(unknown, tok)
 			continue
 		}
+		_, repeated := out[arg.dest()]
 		switch {
 		case arg.Multi:
-			vals := []string{}
+			// A repeated list flag adds to the list, so no value given is dropped.
+			vals, _ := out[arg.dest()].([]string)
+			if vals == nil {
+				vals = []string{}
+			}
 			if marker == "=" {
 				vals = append(vals, value)
 			}
@@ -202,6 +207,9 @@ func parse(cmd Command, args []string) (Parsed, bool, string) {
 				vals = append(vals, args[i])
 			}
 			out[arg.dest()] = vals
+		case arg.TakesValue && repeated:
+			// Keeping one of two values would act on a value the caller may not mean.
+			return nil, false, "argument " + arg.Name + ": given twice; give it once"
 		case arg.TakesValue:
 			if marker != "=" {
 				next, ok := peek(args, i)

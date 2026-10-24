@@ -115,6 +115,10 @@ func TestFieldsNarrowTheCLIThroughTheSameMask(t *testing.T) {
 	if code != 0 || strings.Contains(out, `"body"`) || !strings.Contains(out, `"outline":[{"section":"goal","heading_path":"Goal","chars":55}]`) {
 		t.Fatal(out)
 	}
+	code, out, _ = run(t, root, "", "find", "nginx proxy", "--fields", "doc_id", "--fields", "tags")
+	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","tags":["nginx","network-operations"]}`) {
+		t.Fatalf("a repeated --fields kept only some names: %s", out)
+	}
 	if code, out, _ = run(t, root, "", "find", "nginx", "--fields", "zzcanary"); code != 1 || strings.Contains(out, "zzcanary") {
 		t.Fatal(code, out)
 	}
@@ -128,7 +132,7 @@ func TestReadExitsOneWhenNotOK(t *testing.T) {
 
 func TestArgumentErrorsExitTwo(t *testing.T) {
 	root := tk.Dir(t)
-	for _, args := range [][]string{{"find"}, {"find", "q", "--limit", "x"}, {"export", "fitness"}, {"nope"}, {"find", "q", "--bogus"}} {
+	for _, args := range [][]string{{"find"}, {"find", "q", "--limit", "x"}, {"export", "fitness"}, {"nope"}, {"find", "q", "--bogus"}, {"find", "q", "--limit", "1", "--limit", "2"}} {
 		if code, _, errOut := run(t, root, "", args...); code != 2 || !strings.Contains(errOut, "error:") {
 			t.Errorf("%v: %d %s", args, code, errOut)
 		}
