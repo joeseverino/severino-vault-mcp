@@ -127,12 +127,35 @@ Ids are `<prefix>-<n>`, issued under the note's lock as one more than the
 largest `n` written as an id field (`[id:: …]`, `(id:: …)` or `🆔 …`) in any
 queue note, read from the text, so no id is issued twice. `set` and `close`
 name an item by `id`, or by `agent` when that agent holds one open item;
-an agent holding several is refused with their ids. One id per call: an id
+an agent holding several is refused with their ids. They take one id per call: an id
 that is not `<prefix>-<n>` (several joined by spaces, say) is refused with the
 form, and an id whose prefix no queue uses is refused with the prefixes in
 use, naming the project's own when the id starts with the project's name. A
 link key (`branch`, `pr`, `commit`, `slug`) given at the top level of the MCP
 call is refused with the call that puts it inside `links`.
+
+### Listing
+
+`list` reads the queue its call names, every queue with `all=true`, or the
+items `id` names: one id or several, comma-separated (`id="ex-1,ex-4"`).
+A list by `id` needs no `project`, `repo` or `cwd`; it finds each item in
+whichever queue holds it (also under a prefix its project used before its
+`queue_prefix` changed), includes every status unless `status` is given,
+returns each text whole, and keeps the order the ids were given. An id no
+queue holds goes in `missing`, a list of ids, and the call stays ok; the
+other filters (`status`, `kind`, `owner`, `contains`, ...) still apply.
+
+Every list result carries `count`, the number of items that matched, and
+after it `counts`, those items tallied by kind and by status, both before
+`limit` cuts `items`:
+
+```json
+{"ok": true, "count": 14, "counts": {"kind": {"next": 9, "delegated": 2, "decision": 3}, "status": {"open": 12, "returned": 2}}, "items": [...]}
+```
+
+Each map holds only the values that occur, in the order of the kinds
+(`next, delegated, decision, follow-up`) and statuses
+(`open, returned, closed, dropped`).
 
 ### Line grammar
 
@@ -228,7 +251,8 @@ base, owns, transcript, created, resolution` when set, with `text` whole;
 `--fields` narrows them. The MCP tool's default `list` carries `id, kind,
 status, owner, text` instead, a text over 100 characters cut to its first
 `; ` clause or its words up to 100 and ending in `…`; `fields` naming
-`text` gives it whole. `--contains` matches a piece of an item's id or
+`text`, or a list by `id`, gives it whole. The positional `id` on `list`
+takes the comma list [Listing](#listing) describes. `--contains` matches a piece of an item's id or
 text, ignoring case (`163` finds `hq-163`). `describe` lists every flag.
 
 - A hook that records an agent type as the owner passes the part after its

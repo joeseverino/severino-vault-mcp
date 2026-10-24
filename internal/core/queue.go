@@ -251,24 +251,7 @@ func (d queueDoc) readable() bool { return d.exists && !d.restricted }
 // the rest.
 func (s *queueStore) locate(id string) (queueProject, queue.Item, *jsonx.Obj) {
 	prefix, _, _ := queue.SplitID(id)
-	ordered := slices.Clone(s.projects)
-	slices.SortStableFunc(ordered, func(a, b queueProject) int {
-		return cmpBool(a.prefix != prefix, b.prefix != prefix)
-	})
-	var hits []queueProject
-	var item queue.Item
-	for _, p := range ordered {
-		d := s.cached(p)
-		if !d.readable() {
-			continue
-		}
-		if i := d.body.find(id); i >= 0 {
-			if len(hits) == 0 {
-				item = d.body.items[i].it
-			}
-			hits = append(hits, p)
-		}
-	}
+	ordered, hits, item := s.holders(id)
 	switch len(hits) {
 	case 1:
 		return hits[0], item, nil
@@ -288,6 +271,30 @@ func (s *queueStore) locate(id string) (queueProject, queue.Item, *jsonx.Obj) {
 	}
 	return queueProject{}, item, ambiguous(hits, "hold an item "+strconv.Quote(id),
 		"give one a distinct queue_prefix in its index.md and renumber the other by hand")
+}
+
+// holders are the readable queues that hold item id, and the item as the
+// first holds it. ordered is every queue, those whose prefix matches id's
+// first.
+func (s *queueStore) holders(id string) (ordered, hits []queueProject, item queue.Item) {
+	prefix, _, _ := queue.SplitID(id)
+	ordered = slices.Clone(s.projects)
+	slices.SortStableFunc(ordered, func(a, b queueProject) int {
+		return cmpBool(a.prefix != prefix, b.prefix != prefix)
+	})
+	for _, p := range ordered {
+		d := s.cached(p)
+		if !d.readable() {
+			continue
+		}
+		if i := d.body.find(id); i >= 0 {
+			if len(hits) == 0 {
+				item = d.body.items[i].it
+			}
+			hits = append(hits, p)
+		}
+	}
+	return ordered, hits, item
 }
 
 // unknownPrefix is the failure for an id whose prefix no queue uses: it lists
@@ -1571,7 +1578,11 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 	if a.Kind != "" && !slices.Contains(queue.Kinds, a.Kind) {
 		return failNext(fmt.Sprintf("kind %q is not one of %s", a.Kind, strings.Join(queue.Kinds, ", ")), qcall("action", "list", "all", true))
 	}
+	// Items named by id are wanted whatever their status.
 	statuses := defaultStatuses
+	if a.ID != "" {
+		statuses = queue.Statuses
+	}
 	switch {
 	case a.Status == "all":
 		statuses = queue.Statuses
@@ -1583,6 +1594,30 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 					qcall("action", "list", "all", true, "status", "open,returned"))
 			}
 		}
+	}
+	// ready needs each blocker's status, which may sit in another queue, or
+	// carry the prefix its project used before its queue_prefix changed.
+	closedIDs := func(id string) bool {
+		_, it, f := s.locate(id)
+		return f == nil && queue.Done(it.Status)
+	}
+	origin := originRepo(a.Origin)
+	keep := func(it queue.Item) bool {
+		switch {
+		case origin != "" && !strings.EqualFold(it.Origin, origin),
+			!slices.Contains(statuses, it.Status),
+			a.Kind != "" && it.Kind != a.Kind,
+			a.Agent != "" && it.Agent != a.Agent,
+			!linksMatch(it.Links, a.Links),
+			a.Owner != nil && it.Owner != owner(*a.Owner),
+			a.Contains != "" && !containsFold(it.Text, a.Contains) && !containsFold(it.ID, a.Contains):
+			return false
+		}
+		return !a.Ready || it.Status == "open" && (it.Kind == "next" || it.Kind == "follow-up") &&
+			!slices.ContainsFunc(it.BlockedBy, func(b string) bool { return !closedIDs(b) })
+	}
+	if a.ID != "" {
+		return s.listIDs(a, m, keep)
 	}
 	scoped := a.Project != "" || a.Repo != "" || a.Cwd != ""
 	var targets []queueProject
@@ -1596,7 +1631,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 	case a.All || (!scoped && (a.Agent != "" || a.Origin != "" || len(a.Links) > 0)):
 		targets = s.projects
 	case !scoped:
-		return failNext("name the queue: give project, repo or cwd, or all=true",
+		return failNext("name the queue: give project, repo or cwd, or all=true, or the items' id",
 			qcall("action", "list", "cwd", "<the session's working directory>"), qcall("action", "list", "all", true))
 	default:
 		p, fb, f := s.resolve(a)
@@ -1607,12 +1642,6 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 	}
 	skipped := []string{}
 	unparsed := 0
-	// ready needs each blocker's status, which may sit in another queue, or
-	// carry the prefix its project used before its queue_prefix changed.
-	closedIDs := func(id string) bool {
-		_, it, f := s.locate(id)
-		return f == nil && queue.Done(it.Status)
-	}
 	// include_origin also reads every other queue for the delegated items
 	// this repo (or, by project, any of its repos) sent there.
 	scan, origins := targets, []string{}
@@ -1627,8 +1656,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			origins = targets[0].repos
 		}
 	}
-	origin := originRepo(a.Origin)
-	matched := []*jsonx.Obj{}
+	var matched queueMatches
 	for _, p := range scan {
 		home := slices.ContainsFunc(targets, func(q queueProject) bool { return q.name == p.name })
 		d := s.cached(p)
@@ -1643,41 +1671,22 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 		}
 		for _, x := range d.body.items {
 			it := x.it
-			switch {
-			case !home && (it.Kind != "delegated" || !slices.ContainsFunc(origins, func(o string) bool { return strings.EqualFold(o, it.Origin) })),
-				origin != "" && !strings.EqualFold(it.Origin, origin),
-				!slices.Contains(statuses, it.Status),
-				a.Kind != "" && it.Kind != a.Kind,
-				a.Agent != "" && it.Agent != a.Agent,
-				!linksMatch(it.Links, a.Links),
-				a.Owner != nil && it.Owner != owner(*a.Owner),
-				a.Contains != "" && !containsFold(it.Text, a.Contains) && !containsFold(it.ID, a.Contains):
-				continue
-			}
-			if a.Ready && (it.Status != "open" || (it.Kind != "next" && it.Kind != "follow-up") ||
-				slices.ContainsFunc(it.BlockedBy, func(b string) bool { return !closedIDs(b) })) {
+			if !home && (it.Kind != "delegated" || !slices.ContainsFunc(origins, func(o string) bool { return strings.EqualFold(o, it.Origin) })) || !keep(it) {
 				continue
 			}
 			o := itemObj(it, p.name)
 			if m != nil && a.Fields == nil {
 				o.Set("text", gist(it.Text))
 			}
-			matched = append(matched, o)
+			matched.add(it, o)
 		}
-	}
-	count := len(matched)
-	if a.Limit > 0 && count > a.Limit {
-		matched = matched[:a.Limit]
 	}
 	out := jsonx.New("ok", true)
 	if len(targets) == 1 {
 		p := targets[0]
 		out.Set("project", p.name).Set("doc_id", p.docID()).Set("relative_path", p.rel()).Set("exists", s.cached(p).exists)
 	}
-	out.Set("count", count).Set("items", matched)
-	if m != nil {
-		cutEach(out, "items", m)
-	}
+	matched.into(out, a.Limit, m)
 	if fallback != "" {
 		out.Set("fallback", targets[0].rel()).Set("warning", fallback)
 	}
@@ -1688,4 +1697,92 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 		out.Set("unparsed_lines", unparsed)
 	}
 	return out
+}
+
+// listIDs lists the items a.ID names, a comma list, in the order given and
+// wherever they are filed, with their text whole. An id no queue holds is
+// reported in missing; one two queues hold is refused, as every action
+// refuses it.
+func (s *queueStore) listIDs(a QueueArgs, m mask, keep func(queue.Item) bool) *jsonx.Obj {
+	var given []string
+	for _, id := range queue.SplitList(a.ID) {
+		if id != "" && !slices.Contains(given, id) {
+			given = append(given, id)
+		}
+	}
+	var matched queueMatches
+	missing, skipped := []string{}, []string{}
+	for _, id := range given {
+		p, it, f := s.locate(id)
+		if f != nil {
+			if _, hits, _ := s.holders(id); len(hits) > 1 {
+				return f
+			}
+		}
+		if f != nil || it.ID == "" {
+			// locate names a queue it cannot read (restricted, or a bad
+			// queue_prefix) without an item.
+			if f == nil && s.cached(p).restricted && !slices.Contains(skipped, p.docID()) {
+				skipped = append(skipped, p.docID())
+			}
+			missing = append(missing, id)
+			continue
+		}
+		if keep(it) {
+			matched.add(it, itemObj(it, p.name))
+		}
+	}
+	out := jsonx.New("ok", true)
+	matched.into(out, a.Limit, m)
+	if len(missing) > 0 {
+		out.Set("missing", missing)
+	}
+	if len(skipped) > 0 {
+		out.Set("skipped_restricted", skipped)
+	}
+	return out
+}
+
+// queueMatches are the items a list matched, before limit cuts them.
+type queueMatches struct {
+	items []queue.Item
+	objs  []*jsonx.Obj
+}
+
+func (q *queueMatches) add(it queue.Item, o *jsonx.Obj) {
+	q.items = append(q.items, it)
+	q.objs = append(q.objs, o)
+}
+
+// into sets count, counts and items on out: count and counts are over every
+// match, items the first limit of them (all for 0), cut to m.
+func (q *queueMatches) into(out *jsonx.Obj, limit int, m mask) {
+	tally := func(values []string, of func(queue.Item) string) *jsonx.Obj {
+		n := map[string]int{}
+		for _, it := range q.items {
+			n[of(it)]++
+		}
+		o := jsonx.New()
+		for _, v := range values {
+			if n[v] > 0 {
+				o.Set(v, n[v])
+			}
+		}
+		return o
+	}
+	objs := q.objs
+	if objs == nil {
+		objs = []*jsonx.Obj{}
+	}
+	if limit > 0 && len(objs) > limit {
+		objs = objs[:limit]
+	}
+	out.Set("count", len(q.items)).
+		Set("counts", jsonx.New(
+			"kind", tally(queue.Kinds, func(it queue.Item) string { return it.Kind }),
+			"status", tally(queue.Statuses, func(it queue.Item) string { return it.Status }))).
+		Set("items", objs)
+	if m != nil {
+		cutEach(out, "items", m)
+	}
 }

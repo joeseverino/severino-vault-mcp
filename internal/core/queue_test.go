@@ -723,3 +723,56 @@ func TestABodyIsALinkToItsNote(t *testing.T) {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+// A list by id needs no queue named: each item comes from whichever queue
+// holds it, closed ones too, whole and in the order the ids were given, and
+// an id no queue holds is named in missing.
+func TestListByIDReadsNamedItemsWholeFromAnyQueue(t *testing.T) {
+	_, v := queueVault(t)
+	long := "Move the store behind one interface for every reader; then retire the old reader, the shim and the flag"
+	first := add(t, v, "Example Tracker", "next", long)
+	done := add(t, v, "Example Tracker", "next", "Finished work")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "example-tracker@abc1234"}))
+	site := add(t, v, "example-site", "decision", "Pick a color")
+
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: site}))
+	if !slices.Equal(ids(r), []string{site}) || r.Has("missing") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: site + ", " + done + ",ex-404," + first}))
+	if !slices.Equal(ids(r), []string{site, done, first}) {
+		t.Fatalf("not every id, in the order given: %s", jsonx.Compact(r))
+	}
+	if tk.Get(r, "items.1.status") != "closed" || tk.Get(r, "items.2.text") != long {
+		t.Fatal(jsonx.Compact(r))
+	}
+	if jsonx.Compact(tk.Get(r, "missing")) != `["ex-404"]` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	// An explicit status still filters the named items.
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: first + "," + done, Status: "open"}))
+	if !slices.Equal(ids(r), []string{first}) || r.Has("missing") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	refusedWith(t, core.Queue(v, core.QueueArgs{Action: "list", ID: first, Status: "shipped"}), "shipped")
+}
+
+// counts tallies every match by kind and by status, before limit cuts the
+// items, naming only the values that occur.
+func TestCountsTallyEveryMatchBeforeLimit(t *testing.T) {
+	_, v := queueVault(t)
+	for _, s := range []string{"One", "Two", "Three"} {
+		add(t, v, "Example Tracker", "next", s)
+	}
+	add(t, v, "Example Tracker", "decision", "Pick a name")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: "ex-2", Resolution: "example-tracker@abc1234"}))
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Status: "all", Limit: 1}))
+	if len(ids(r)) != 1 || tk.Get(r, "count") != 4 ||
+		jsonx.Compact(tk.Get(r, "counts")) != `{"kind":{"next":3,"decision":1},"status":{"open":3,"closed":1}}` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Kind: "decision"}))
+	if jsonx.Compact(tk.Get(r, "counts")) != `{"kind":{"decision":1},"status":{"open":1}}` {
+		t.Fatal(jsonx.Compact(r))
+	}
+}

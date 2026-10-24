@@ -991,7 +991,7 @@
           "name": "id",
           "positional": true,
           "required": false,
-          "help": "set, close: one item's id, <prefix>-<number>, e.g. example-3; one id per call (--items closes several)."
+          "help": "set, close: one item's id, <prefix>-<number>, e.g. example-3; one id per call (--items closes several). list: one id or several, comma-separated, read whole from any queue with every status unless --status is given; missing names the ids no queue holds."
         },
         {
           "name": "--project",
@@ -1227,7 +1227,7 @@
           "name": "--limit",
           "positional": false,
           "required": false,
-          "help": "list: most items to print (default 0: all).",
+          "help": "list: most items to print (default 0: all); count and counts (by kind and status) cover every match.",
           "flags": [
             "--limit"
           ],

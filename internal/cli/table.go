@@ -225,7 +225,8 @@ func init() {
 				"pass a value that starts with a dash as --flag=value. Exits 0 if ok, 1 on a refused call, 2 on a usage error.",
 			Args: []Arg{
 				{Name: "action", Help: "list, add, set or close. close needs --resolution: queue close example-3 --resolution 'example-repo@abc1234'.", Choices: core.QueueActions},
-				{Name: "id", Optional: true, Help: "set, close: one item's id, <prefix>-<number>, e.g. example-3; one id per call (--items closes several)."},
+				{Name: "id", Optional: true, Help: "set, close: one item's id, <prefix>-<number>, e.g. example-3; one id per call (--items closes several). " +
+					"list: one id or several, comma-separated, read whole from any queue with every status unless --status is given; missing names the ids no queue holds."},
 				{Name: "--project", Help: "The queue's project folder under 01 Projects, or backlog.", TakesValue: true},
 				{Name: "--repo", Help: "A repository directory name, resolved through each project's index.md repos.", TakesValue: true},
 				{Name: "--cwd", Help: "A working directory, resolved to its repository and then its project.", TakesValue: true},
@@ -249,7 +250,7 @@ func init() {
 				{Name: "--status", Help: "set: open or returned. close: closed (default) or dropped. list: comma-separated statuses or all (default open,returned).", TakesValue: true},
 				{Name: "--ready", Help: "list: open next and follow-up items whose blockers are all closed or dropped."},
 				{Name: "--contains", Help: "list: items whose id or text contains this (case-insensitive), so 163 finds hq-163.", TakesValue: true},
-				{Name: "--limit", Help: "list: most items to print (default 0: all).", TakesValue: true, Int: true, Default: "0"},
+				{Name: "--limit", Help: "list: most items to print (default 0: all); count and counts (by kind and status) cover every match.", TakesValue: true, Int: true, Default: "0"},
 				{Name: "--claim", Help: "set: take the item for --owner (and --agent) only if no other owner or agent holds it and it is not done; it becomes open."},
 				{Name: "--release", Help: "set: hand the item back to the queue: no agent or owner, kind next (from delegated), status open. With an id, --agent names the holder it must have."},
 				{Name: "--resolution", Help: "close: one line, e.g. repo@sha, a PR, a doc id, or why it was dropped.", TakesValue: true},

@@ -201,3 +201,26 @@ func TestCloseItemsClosesSeveralThroughTheCLI(t *testing.T) {
 		t.Fatal(exit, out)
 	}
 }
+
+// queue list takes the positional id as a comma list: the named items from
+// any queue, in the order given, with the ones no queue holds in missing.
+func TestQueueListReadsItemsByIDThroughTheCLI(t *testing.T) {
+	root := tk.Dir(t)
+	tk.Doc(t, filepath.Join(root, "01 Projects/Example Tracker/index.md"),
+		"doc_id: project-example-tracker\ntitle: Example Tracker\ndoc_type: architecture_note\nsystem: Example\n"+
+			"environment: other\nstatus: active\nsensitivity: internal\nqueue_prefix: ex", "# Example Tracker\n")
+	for _, a := range [][]string{{"--project", "Example Tracker"}, {"--project", "backlog"}} {
+		if exit, out, _ := run(t, root, "", append([]string{"queue", "add", "--kind", "next", "--text", "Work"}, a...)...); exit != 0 {
+			t.Fatal(exit, out)
+		}
+	}
+	if exit, out, _ := run(t, root, "", "queue", "close", "ex-1", "--resolution", "example-tracker@abc1234"); exit != 0 {
+		t.Fatal(exit, out)
+	}
+	exit, out, _ := run(t, root, "", "queue", "list", "backlog-1,ex-1,ex-7", "--fields", "id", "status")
+	r := decode(t, out)
+	if exit != 0 || jsonx.Compact(tk.Get(r, "items")) != `[{"id":"backlog-1","status":"open"},{"id":"ex-1","status":"closed"}]` ||
+		jsonx.Compact(tk.Get(r, "missing")) != `["ex-7"]` || jsonx.Compact(tk.Get(r, "counts.status")) != `{"open":1,"closed":1}` {
+		t.Fatal(exit, out)
+	}
+}
