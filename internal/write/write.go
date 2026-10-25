@@ -79,6 +79,73 @@ func absentForCreate(c Changes, archive string) []string {
 	return absent
 }
 
+// DocIDHint is the doc_id prefix, of p's, that most of idx's live docs of
+// docType carry: the prefix, how many carry it, and how many docs of the type
+// there are. prefix is "" when no doc of the type carries one.
+func DocIDHint(idx *vault.Index, p *schema.Profile, docType string) (prefix string, n, total int) {
+	if idx == nil || docType == "" {
+		return "", 0, 0
+	}
+	counts := map[string]int{}
+	for _, d := range idx.Docs {
+		if d.DocType != docType {
+			continue
+		}
+		total++
+		if i := slices.IndexFunc(p.DocIDPrefixes, func(pre string) bool { return strings.HasPrefix(d.DocID, pre) }); i >= 0 {
+			counts[p.DocIDPrefixes[i]]++
+		}
+	}
+	for _, pre := range p.DocIDPrefixes {
+		if counts[pre] > n {
+			prefix, n = pre, counts[pre]
+		}
+	}
+	return prefix, n, total
+}
+
+// DocIDNeeded leads the problem with a create that names no doc_id.
+const DocIDNeeded = "doc_id is needed"
+
+// docIDNeeded is the problem with a create that names no doc_id: the
+// prefixes one starts with, and the one this vault's docs of docType use.
+func docIDNeeded(p *schema.Profile, idx *vault.Index, docType string) string {
+	msg := DocIDNeeded + ": it starts with one of " + pystr.Quoted(p.DocIDPrefixes)
+	if prefix, n, total := DocIDHint(idx, p, docType); prefix != "" {
+		msg += fmt.Sprintf(", and %s docs here use %q (%d of %d)", docType, prefix, n, total)
+	}
+	return msg
+}
+
+// createProblems is every problem with a create from c of the block fm at
+// rel, in one list, so a refusal names them all at once: the fields it needs
+// that c leaves empty (needs leads that problem), what a doc_id starts with
+// when it has none, and checkNew's problems with the fields c gives. The
+// profile's own report of an absent field, and the placement rules a missing
+// doc_type would trip, are left to the first problem.
+func createProblems(needs string, c Changes, fm *jsonx.Obj, rel, archive string, p *schema.Profile, idx *vault.Index) []string {
+	absent := absentForCreate(c, archive)
+	var errs, covered []string
+	if len(absent) > 0 {
+		errs = append(errs, needs+strings.Join(absent, ", "))
+	}
+	for _, name := range absent {
+		covered = append(covered, schema.Field{Required: true}.Validate(name, nil)...)
+	}
+	if slices.Contains(absent, "doc_id") {
+		errs = append(errs, docIDNeeded(p, idx, c.Str("doc_type")))
+	}
+	if slices.Contains(absent, "doc_type") && archive == "" {
+		covered = append(covered, p.PlacementProblems("", rel)...)
+	}
+	for _, e := range checkNew(fm, rel, archive, p, idx) {
+		if !slices.Contains(covered, e) && !slices.Contains(errs, e) {
+			errs = append(errs, e)
+		}
+	}
+	return errs
+}
+
 // newFrontmatter is the block a create writes from c: a task gets the task
 // fields, anything else the doc fields, each field p requires of the
 // doc_type defaulted when c leaves it out; every other field c gives
@@ -196,7 +263,7 @@ func SetFrontmatter(l *vault.Loader, relativePath string, c Changes, p *schema.P
 	}
 	var out *jsonx.Obj
 	wrote, err := v.Update(full, func(text string) string {
-		next, o := applyChanges(text, rel, archive, c, p, idx)
+		next, o := applyChanges(text, rel, archive, c, p, idx, l)
 		out = o
 		return next
 	})
@@ -211,10 +278,14 @@ func SetFrontmatter(l *vault.Loader, relativePath string, c Changes, p *schema.P
 
 // applyChanges is c applied to a note's text: the new text and the result to
 // report, or the text unchanged and a failure or no-op result. archive is
-// the archive dir when the note is in it.
-func applyChanges(text, rel, archive string, c Changes, p *schema.Profile, idx *vault.Index) (string, *jsonx.Obj) {
+// the archive dir when the note is in it. idx is nil when no field c sets
+// reads the index; a create reads it from l.
+func applyChanges(text, rel, archive string, c Changes, p *schema.Profile, idx *vault.Index, l *vault.Loader) (string, *jsonx.Obj) {
 	before, body, _ := frontmatter.Split(text)
 	if before == nil {
+		if idx == nil {
+			idx = l.Index(false)
+		}
 		return createBlock(text, rel, archive, c, p, idx)
 	}
 	fm := before.Clone()
@@ -343,24 +414,21 @@ func introduced(p *schema.Profile, before, after *jsonx.Obj, rel, archive string
 	return slices.DeleteFunc(check(after), func(e string) bool { return slices.Contains(old, e) })
 }
 
-// createBlock prepends the block c builds to a file that has none.
+// createBlock prepends the block c builds to a file that has none; idx is
+// the vault's index, which every create checks against.
 func createBlock(text, rel, archive string, c Changes, p *schema.Profile, idx *vault.Index) (string, *jsonx.Obj) {
 	if strings.HasPrefix(pystr.LStrip(text), "---") {
 		return text, jsonx.Fail("file already starts with `---` (existing frontmatter); update it instead of adding a block.")
 	}
-	if absent := absentForCreate(c, archive); len(absent) > 0 {
-		return text, jsonx.Fail("no frontmatter yet; creating one needs " + strings.Join(absent, ", "))
-	}
-	for _, op := range c.Lists {
-		if len(op.Remove) > 0 {
-			return text, jsonx.Fail("no frontmatter yet; remove_* lists only apply to an update")
-		}
+	fm := newFrontmatter(c, p)
+	errs := createProblems("no frontmatter yet; creating one needs ", c, fm, rel, archive, p, idx)
+	if slices.ContainsFunc(c.names(), func(name string) bool { return len(c.Lists[name].Remove) > 0 }) {
+		errs = append(errs, "no frontmatter yet; remove_* lists only apply to an update")
 	}
 	if len(c.Unset) > 0 {
-		return text, jsonx.Fail("no frontmatter yet; unset only applies to an update")
+		errs = append(errs, "no frontmatter yet; unset only applies to an update")
 	}
-	fm := newFrontmatter(c, p)
-	if errs := checkNew(fm, rel, archive, p, idx); len(errs) > 0 {
+	if len(errs) > 0 {
 		return text, jsonx.Fail(strings.Join(errs, "; "))
 	}
 	out := frontmatter.Serialize(fm) + text

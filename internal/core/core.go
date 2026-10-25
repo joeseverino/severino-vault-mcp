@@ -777,7 +777,8 @@ func WriteDoc(v *Vault, a WriteDocArgs) *jsonx.Obj {
 				Call("write_doc", "mode", "create", "relative_path", a.RelativePath)+" without heading",
 				Call("write_doc", "mode", "replace_section", "relative_path", a.RelativePath, "heading", heading)+" to edit an existing doc")
 		}
-		return guide(write.CreateDoc(v.Loader, a.RelativePath, a.Body, a.New.Set("doc_id", a.DocID), v.Profile), v.createSteps(a.RelativePath, a.DocID))
+		c := a.New.Set("doc_id", a.DocID)
+		return guide(write.CreateDoc(v.Loader, a.RelativePath, a.Body, c, v.Profile), v.createSteps(a.RelativePath, c))
 	case "replace_section", "append_section", "delete_section", "replace_text":
 	default:
 		return failNext(fmt.Sprintf("unknown mode %q; one of %s", a.Mode, strings.Join(WriteDocModes, ", ")),

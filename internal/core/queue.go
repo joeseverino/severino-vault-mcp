@@ -761,10 +761,9 @@ func queueTitle(name string) string {
 // create makes p's queue note through the doc create path, with only the
 // fields the profile requires of a queue note and no H1.
 func (s *queueStore) create(p queueProject) *jsonx.Obj {
-	r := write.CreateNote(s.v.Loader, p.rel(), "## "+queueOpen+"\n\n## "+queueClosed+"\n", write.With(
-		"doc_id", p.docID(), "title", queueTitle(p.name), "doc_type", schema.QueueDocType, "system", p.name,
-	), s.v.Profile)
-	return guide(r, s.v.createSteps(p.rel(), p.docID()))
+	c := write.With("doc_id", p.docID(), "title", queueTitle(p.name), "doc_type", schema.QueueDocType, "system", p.name)
+	r := write.CreateNote(s.v.Loader, p.rel(), "## "+queueOpen+"\n\n## "+queueClosed+"\n", c, s.v.Profile)
+	return guide(r, s.v.createSteps(p.rel(), c))
 }
 
 // ----- items ---------------------------------------------------------------

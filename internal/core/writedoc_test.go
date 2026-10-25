@@ -10,6 +10,8 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/core"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/frontmatter"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
 	tk "github.com/joeseverino/severino-vault-mcp/v3/internal/testkit"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
 )
@@ -433,5 +435,59 @@ func TestDeleteSectionRefusals(t *testing.T) {
 				t.Fatal("a refused delete wrote")
 			}
 		})
+	}
+}
+
+// decisionRecords adds docs of doc_type decision_record to the vault at
+// root: two with report- ids and one with a note- id.
+func decisionRecords(t *testing.T, root string) {
+	t.Helper()
+	for _, id := range []string{"report-pick-a-broker", "report-pick-a-store", "note-pick-a-name"} {
+		tk.Doc(t, filepath.Join(root, "02 Infrastructure", id+".md"), "doc_id: "+id+"\ntitle: "+id+
+			"\ndoc_type: decision_record\nsystem: homelab\nenvironment: other\nstatus: active\nsensitivity: internal\nlast_reviewed: 2026-01-01", "# "+id+"\n")
+	}
+}
+
+func TestWriteDocCreateNamesEveryProblemAtOnce(t *testing.T) {
+	root := tk.FakeVault(t)
+	decisionRecords(t, root)
+	v := tk.Vault(root)
+	rel := "02 Infrastructure/Pick A Queue.md"
+	r := core.WriteDoc(v, core.WriteDocArgs{Mode: "create", RelativePath: rel, Body: "---\nx: y\n---\n\nText.\n",
+		New: write.With("title", "Pick A Queue", "doc_type", "decision_record", "sensitivity", "secret")})
+	msg := r.Str("error")
+	for _, want := range []string{
+		"creating a doc needs doc_id, system",
+		"doc_id is needed: it starts with one of " + pystr.Quoted(schema.Labs.DocIDPrefixes),
+		`decision_record docs here use "report-" (2 of 3)`,
+		`sensitivity "secret" not in`,
+		"body starts with a `---` block",
+	} {
+		if r.Bool("ok") || !strings.Contains(msg, want) {
+			t.Errorf("want %q in %s", want, jsonx.Compact(r))
+		}
+	}
+	for _, unwanted := range []string{"must start with", "missing required field"} {
+		if strings.Contains(msg, unwanted) {
+			t.Errorf("an absent field is named once, not as %q: %s", unwanted, msg)
+		}
+	}
+	if steps := jsonx.Compact(tk.Get(r, "next_steps")); !strings.Contains(steps, `doc_id=\"report-pick-a-queue\"`) {
+		t.Errorf("the next step names a doc_id from the prefix and the title: %s", steps)
+	}
+	if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
+		t.Fatal("refused create wrote the file")
+	}
+}
+
+func TestWriteDocCreateWithoutDocsOfItsTypeNamesOnlyThePrefixes(t *testing.T) {
+	root := tk.FakeVault(t)
+	r := core.WriteDoc(tk.Vault(root), core.WriteDocArgs{Mode: "create", RelativePath: "02 Infrastructure/Pick A Queue.md", Body: "Text.\n",
+		New: write.With("title", "Pick A Queue", "doc_type", "decision_record", "system", "homelab")})
+	if msg := r.Str("error"); r.Bool("ok") || !strings.HasSuffix(msg, "doc_id is needed: it starts with one of "+pystr.Quoted(schema.Labs.DocIDPrefixes)) {
+		t.Fatal(jsonx.Compact(r))
+	}
+	if steps := jsonx.Compact(tk.Get(r, "next_steps")); !strings.Contains(steps, "a doc_id that starts with a prefix the error lists") {
+		t.Fatal(steps)
 	}
 }

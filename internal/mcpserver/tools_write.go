@@ -118,7 +118,8 @@ const descSet = `Create or update a doc's frontmatter, validated against the vau
 
 A file without frontmatter gets a new block (doc_id, title, doc_type and
 system required; environment, status and sensitivity default to other,
-active, internal). With frontmatter, omitted fields stay and doc_id never
+active, internal). doc_id starts with one of the vault's doc_id prefixes; a
+refused create names those and every other problem at once. With frontmatter, omitted fields stay and doc_id never
 changes once set. A list field is replaced whole, or edited with add_<field>
 and remove_<field>. unset removes fields from the block by name, with any
 list items, even a leftover key the profile no longer declares; a field the
@@ -128,9 +129,11 @@ const descWriteDoc = `Create a registered doc, or edit a section or a passage of
 
 create (default): write relative_path with body and a new frontmatter block
     (doc_id, title, doc_type and system required; environment, status and
-    sensitivity default to other, active, internal). Refuses an existing
-    file and a body that carries its own frontmatter; adds ` + "`# <title>`" + `
-    when the body has no H1.
+    sensitivity default to other, active, internal). doc_id starts with
+    one of the vault's doc_id prefixes. Refuses an existing file and a body
+    that carries its own frontmatter; adds ` + "`# <title>`" + ` when the body
+    has no H1. A refused create names every problem at once, with the
+    prefixes and the one this vault's docs of the doc_type use.
 replace_section: replace the section heading names (doc_id or
     relative_path names the doc). A heading, by its text, heading_path or
     section slug, names its whole block: everything up to the next heading

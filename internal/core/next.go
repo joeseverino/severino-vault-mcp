@@ -10,7 +10,9 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/fsx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/sections"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
 )
 
 // A failure, and a find that comes back empty, carries next_steps: the calls
@@ -170,8 +172,9 @@ func (v *Vault) setSteps(rel, docID string) func(string) []string {
 	}
 }
 
-// createSteps recovers a refused write_doc create.
-func (v *Vault) createSteps(rel, docID string) func(string) []string {
+// createSteps recovers a refused write_doc create of c at rel.
+func (v *Vault) createSteps(rel string, c write.Changes) func(string) []string {
+	docID := c.Str("doc_id")
 	return func(msg string) []string {
 		switch {
 		case v.outsideWritable(rel):
@@ -185,6 +188,8 @@ func (v *Vault) createSteps(rel, docID string) func(string) []string {
 				Call("read_doc", "doc_id", ref, "fields", []string{"outline"}) + " to see its sections",
 				Call("write_doc", "mode", "replace_section", "relative_path", rel) + " with heading and body to edit one",
 			}
+		case strings.Contains(msg, write.DocIDNeeded):
+			return []string{v.withDocID(rel, c)}
 		case strings.Contains(msg, "already exists at"):
 			return []string{Call("read_doc", "doc_id", docID) + " to see the doc holding that id, then pick another doc_id"}
 		case strings.Contains(msg, "names no project folder"):
@@ -192,6 +197,19 @@ func (v *Vault) createSteps(rel, docID string) func(string) []string {
 		}
 		return []string{Call("write_doc", "mode", "create", "relative_path", rel) + " again with what the error names fixed"}
 	}
+}
+
+// withDocID is the step for a create that names no doc_id: the same call
+// with one made of the prefix this vault's docs of c's doc_type use and a
+// slug of the title.
+func (v *Vault) withDocID(rel string, c write.Changes) string {
+	rest := " with the same body and fields, and anything else the error names fixed"
+	prefix, _, _ := write.DocIDHint(v.Loader.Index(false), v.Profile, c.Str("doc_type"))
+	slug := sections.Slugify(c.Str("title"))
+	if prefix == "" || slug == "" {
+		return Call("write_doc", "mode", "create", "relative_path", rel) + " with a doc_id that starts with a prefix the error lists" + rest
+	}
+	return Call("write_doc", "mode", "create", "relative_path", rel, "doc_id", prefix+slug) + rest
 }
 
 // sectionSteps recovers a refused section edit of d.

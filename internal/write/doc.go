@@ -38,12 +38,6 @@ func createDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.
 	if l.Config.Archived(strings.TrimLeft(relativePath, "/")) {
 		archive = l.Config.ArchiveDir
 	}
-	if absent := absentForCreate(c, archive); len(absent) > 0 {
-		return jsonx.Fail("creating a doc needs " + strings.Join(absent, ", "))
-	}
-	if strings.HasPrefix(pystr.LStrip(body), "---") {
-		return jsonx.Fail("body starts with a `---` block; pass the body without frontmatter and give its fields as arguments")
-	}
 	fm := newFrontmatter(c, p)
 	v, err := fsx.OpenVault(l.Config.VaultPath)
 	if err != nil {
@@ -71,7 +65,11 @@ func createDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.
 	if _, err := v.Stat(rel); err == nil {
 		return exists
 	}
-	if errs := checkNew(fm, rel, archive, p, l.Index(true)); len(errs) > 0 {
+	errs := createProblems("creating a doc needs ", c, fm, rel, archive, p, l.Index(true))
+	if strings.HasPrefix(pystr.LStrip(body), "---") {
+		errs = append(errs, "body starts with a `---` block; pass the body without frontmatter and give its fields as arguments")
+	}
+	if len(errs) > 0 {
 		return jsonx.Fail(strings.Join(errs, "; "))
 	}
 	if titled && !hasH1(body) {
