@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A second tag waits for the release in progress rather than cancelling it.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   # Nothing builds until the tag passes: it names a commit already on main,
   # and its major matches go.mod's module path.
@@ -67,6 +72,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # A tag build publishes what it compiles, so it restores no cache.
+          cache: false
 
       - name: Build and archive
         env:

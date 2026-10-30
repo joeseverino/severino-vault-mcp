@@ -38,7 +38,7 @@ cache; a pull request reads it. `check` runs every `check:*` task and
   `check:modules` (`go mod tidy -diff`, `go mod verify`),
   `check:tasks` (`mise tasks validate`), `check:test` (`-race`), `check:govulncheck`,
   `check:lint` (golangci-lint), `golden` (the contract snapshots);
-- `check:shellcheck` and `check:actionlint` over the scripts and workflows;
+- `check:shellcheck` and `check:workflows` (jactionlint) over the scripts and workflows;
 - `check:secrets`, `check:build-output` and `check:conflict-copies`, which
   refuse a tracked `.env`, build output, or a file named like a sync
   conflict copy (`name 2.md`).
