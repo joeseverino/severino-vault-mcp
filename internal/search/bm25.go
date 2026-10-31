@@ -81,8 +81,9 @@ func units(docs []*vault.Doc) []*unit {
 			u := base(sec)
 			u.add(fHeading, sec.HeadingPath)
 			body := sec.Body
-			if sec.Heading != "" {
-				// The body opens with its heading line, which the heading field holds.
+			if sec.Heading != "" && sec.Part <= 1 {
+				// The body opens with its heading line, which the heading field
+				// holds; a hard-wrapped heading's later parts do not repeat it.
 				_, body, _ = strings.Cut(body, "\n")
 			}
 			u.add(fBody, body)

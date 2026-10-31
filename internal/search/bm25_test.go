@@ -1,10 +1,13 @@
 package search_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/gate"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/search"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/sections"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 )
 
@@ -42,5 +45,31 @@ func TestBM25NeverReadsARestrictedBody(t *testing.T) {
 	hits := search.Rank([]*vault.Doc{d}, "certificate authority", 5)
 	if len(hits) != 1 || hits[0].Section != nil {
 		t.Fatalf("want the doc on its title with no section, got %+v", hits)
+	}
+}
+
+// longEntries is a heading long enough that the index hard-wraps it into
+// parts: n one-line entries of filler.
+func longEntries(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "- 2026-01-%02d · worker · example-repo · the build ran and the check passed as before.\n", i%28+1)
+	}
+	return b.String()
+}
+
+// Every line of a hard-wrapped heading's later parts is scored, the first
+// one too, since only the first part opens with the heading line.
+func TestBM25ScoresTheFirstLineOfALaterPart(t *testing.T) {
+	body := "## Entries\n\n" + longEntries(60)
+	secs := sections.Parse(body, 1)
+	if len(secs) < 2 || secs[1].Part != 2 {
+		t.Fatalf("fixture is not hard-wrapped: %d sections", len(secs))
+	}
+	first, _, _ := strings.Cut(secs[1].Body, "\n")
+	body = strings.Replace(body, first, first+" zebrafish", 1)
+	d := doc("log-example", "Example Log", "", gate.Internal, body)
+	if hits := search.Rank([]*vault.Doc{d}, "zebrafish", 5); len(hits) != 1 {
+		t.Fatalf("the word on the later part's first line did not score: %+v", hits)
 	}
 }
