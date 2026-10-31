@@ -18,7 +18,10 @@ adds. Every shared tool takes `vault` (default labs).
    Read the hit's section first (`read_doc(doc_id, sections=[section])`).
    A doc over 20,000 characters read with no sections answers with its lead
    and outline (each section's size; a heading split into many parts is one
-   entry, read a part by its slug or position) and `truncated: true`; pick sections
+   entry, read a part by its slug or position) and `truncated: true`. A doc
+   whose last headings repeat one heading stamped with an ISO 8601 date-time
+   (a report entries are appended to) answers the same way with its newest
+   entry in `sections`, when that is shorter than the whole; pick sections
    from it by slug, heading path, heading text, unique slug prefix or 1-based
    position, or ask for `fields=["body"]` when you need all of it. Read a doc
    once per task and keep what you need from it.
@@ -29,7 +32,9 @@ adds. Every shared tool takes `vault` (default labs).
 4. `find(by=...)`: relevance (default) or text (body search: docs holding
    any of the words, ranked by relevance; a hit lacking some names them in
    `missing_words`). A query that is a doc_id, title or alias puts that doc
-   first (`exact_match`); with a doc_id in hand, `read_doc` it directly.
+   first (`exact_match`); with a doc_id in hand, `read_doc` it directly. A
+   query shaped like a queue item id (`hq-12`) that names no doc leads
+   `next_steps` with `queue(action="list", id=...)`.
    `system`, `project` and `doc_type` are filters of their own, never `by`
    values: `system` and `project` keep docs whose `system` field, or one of
    whose `related_projects` entries, contains the value. A value no doc
@@ -39,6 +44,7 @@ adds. Every shared tool takes `vault` (default labs).
 5. Outputs are lean by default. `fields=[...]` (dotted paths, e.g. `tags`,
    `snippets.text`) asks `find`, `read_doc` or `queue` for more; an
    unknown name is refused with the valid ones and the one it likely meant.
+   A masked `find` hit always keeps `doc_id`, `title` and any `advisory`.
    A `find` result stays within 12,000 characters: past that, snippets and
    then the lowest hits are cut, and `truncated` says so.
 
@@ -54,6 +60,8 @@ user's Touch ID approval through 1Password, from the top-level session only.
 Every `ok: false` result is an MCP tool error (`isError`) with `error` and
 `next_steps`: the calls that recover from it, each naming a tool. A `find` with no hits carries them too.
 Take one of them before guessing.
+A vault reported unreadable says nothing about any doc: hand its step (on
+macOS, a privacy grant to the app the server runs under) to the user.
 A refusal names everything wrong with the call at once: an unknown argument
 comes back with the one it meant, renamed in the step, and a refused
 `write_doc` create with every problem and one call that fixes them all. Set
@@ -67,17 +75,22 @@ Reconnect).
 
 Every tool that names an existing doc (`read_doc`, `write_doc`, `set_frontmatter`,
 `move_doc`, `log_entries`) takes the same reference, resolved the same way: its
-doc_id, its title, or its vault path. A title several docs share is refused with
+doc_id, its title, or its vault path from the vault root (`.md` optional). A title several docs share is refused with
 each candidate's doc_id in `next_steps`; retry with the one you mean.
 
 - `set_frontmatter` creates or updates a doc's frontmatter against that
   vault's schema. It takes every field the vault's profile declares (they are
-  its arguments), so no frontmatter is ever edited by hand. On a
+  its arguments), so no frontmatter is ever edited by hand. Name the doc by
+  `doc_id` alone (that reference); `relative_path` is for registering a file
+  with no frontmatter yet, whose `doc_id` then becomes the new block's id. A
+  registered doc's doc_id never changes. On a
   project's `index.md` that includes `project_path` and the work queue keys
   `repos` / `add_repos` / `remove_repos` and `queue_prefix`. `unset` takes
   field names to remove from the block (a required field is refused).
 - `write_doc` creates a registered doc, or replaces, appends to or deletes one section
-  of its body. `heading` takes a `heading_path` or section slug from
+  of its body, as `mode` says (`create`, the default, at `relative_path`;
+  `replace_section`, `append_section`, `delete_section`, `replace_text`,
+  naming the doc by `doc_id` or `relative_path`). `heading` takes a `heading_path` or section slug from
   `read_doc`'s outline, or a unique heading text; `""` is the text before the
   first heading. A heading names its whole block, subsections included, the
   same span `read_doc` returns for it, so read it first; the body leaves out
@@ -128,10 +141,16 @@ each candidate's doc_id in `next_steps`; retry with the one you mean.
 - `log_entries` works an append-only log note, one bullet per entry:
   `action="list"` returns the open entries (`contains` narrows them, e.g. to
   a repo), and `action="close"` with `match` and `resolution` appends
-  ` → <resolution>` to the one open entry `match` names; `action="annotate"`
-  with `match` and `resolution` replaces a closed entry's resolution, and
-  with `reopen=true` removes it. Use it instead of reading or editing a log
-  note whole, and never Edit a log entry's line.
+  ` → <resolution>` to the one open entry whose text holds `match`;
+  `action="annotate"` with `match` and `resolution` replaces a closed entry's
+  resolution, and with `reopen=true` removes it. To act on an entry a list
+  showed, pass its `line` with a piece of its text as `match` (a line alone
+  is refused); if the note shifted, nothing is written, and the refusal names
+  the line the text sits at now when one entry holds it. Close several in one call with `items=[{"line": 17, "match":
+  "lesson one", "resolution": "fixed: abc1234"}, ...]`, each defaulting to
+  the call's `resolution`, and retry only the refused entries of `results`.
+  Use it instead of reading or editing a log note whole, and never Edit a
+  log entry's line.
 
 ## Work queue
 
@@ -139,14 +158,19 @@ Track work that outlives the turn with `queue`, never in scratch files,
 memory or end-of-turn prose: what comes next (`kind="next"`), what a worker
 holds (`delegated`, with its `agent` id), what the user must answer
 (`decision`), and what to come back to (`follow-up`). Each project has one
-queue note; name it with `cwd` (your working directory), `repo` or `project`.
+queue note; name it with `cwd` (your working directory), `repo` or `project`
+(its folder name, its `queue_prefix`, `hq` for `hq-12`, or a repo its
+index.md lists; a value naming none is refused with the call naming the
+closest project).
 
 - `queue(action="add", cwd=..., kind=..., text=...)` returns the item's id;
   never invent one. Every item records its `created` date; a worker's item
   may carry `base` (the branch it lands on) and `owns` (its paths). Rank work
   with `priority` (`highest`, `high`, `medium`, `low`, `lowest`) on `add` or
   `set` (`""` removes it). A question you put to the user is an explicit
-  `kind="decision"` add, closed with their answer as the resolution.
+  `kind="decision"` add, closed with their answer as the resolution. An
+  `add` whose text is nearly an open or returned item's of its kind (with `agent`, that
+  agent's own) answers with that item and `no_op`; use the id it returns.
 - `queue(action="list", cwd=...)` shows open and returned items, each
   text cut to its first clause or about 300 characters and ending in `…`
   (`fields=["id", "text"]` gives it whole);
@@ -174,6 +198,8 @@ queue note; name it with `cwd` (your working directory), `repo` or `project`.
   `warning` in the result means another agent held the item you changed.
 - `queue(action="close", id=..., resolution="repo@sha")` closes it
   (`status="dropped"` with the reason as the resolution for work not done).
+  Closing a done item again with the status it has answers `no_op` with its
+  stored resolution; another status is refused.
   `items=[{"id": ..., "resolution": ..., "status": ...}, ...]` closes several
   in one call, each defaulting to the call's `resolution` and `status`; read
   each entry of `results`, since a refused item leaves the others closed.
@@ -200,10 +226,22 @@ queue note; name it with `cwd` (your working directory), `repo` or `project`.
   when every repo has landed. Several workers: one item each in its repo,
   and a parent in yours with `blocked_by` their ids.
 - An item's detail lives in a doc: `add` or `set` with `body` its doc_id.
+  A `body` that is the detail itself is refused; its step is the
+  `write_doc` create that holds it, then the same call with the new doc_id.
 
 `log_entries` stays the tool for append-only log notes such as lessons.
 
 After a write, remind the user to run their vault sync.
+
+## From a shell
+
+Where the tools are not loaded (a hook, a script), the `severino-vault-mcp`
+CLI makes the same calls on the labs vault and prints the same JSON: `find`,
+`read` (`read_doc`, whole body), `write-doc`, `update-frontmatter`
+(`set_frontmatter`), `move-doc`, `move-folder`, `log-entries` and
+`queue <action> [id]`. Take a command's flags from its `--help`, or every
+command's from `severino-vault-mcp describe`, never from memory. It exits 0
+when `ok`, 1 on a refusal, 2 on a usage error.
 
 ## Provider vaults
 

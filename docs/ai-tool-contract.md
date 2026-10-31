@@ -29,9 +29,14 @@ when a vault doc exists. Every shared tool takes `vault` (`labs` by default,
 | Move or rename a folder or project; retire one | `move_folder(from, to)` (`to` in `99 Archive/` with `archive=true` to retire) | Path links and `related_projects` follow; read `links`, `skipped_restricted` and `failed`. |
 | Archived docs | `find(query, include_archived=true)` | `find` leaves `99 Archive` out otherwise. |
 | A newer report of a series | `write_doc` for the new one | `set_frontmatter` on the old one: `superseded_by` (the new doc_id) and `status: deprecated`. |
-| Open entries in a log note | `log_entries(doc_id, contains=...)` | `log_entries(action="close", match=..., resolution=...)` closes one; `action="annotate"` rewrites a closed one's resolution, or reopens it with `reopen=true`; never read or edit the log whole. |
+| Open entries in a log note | `log_entries(doc_id, contains=...)` | `log_entries(action="close", line=..., match=..., resolution=...)` closes one, `items=[...]` several; `action="annotate"` rewrites a closed one's resolution, or reopens it with `reopen=true`; never read or edit the log whole (see [Log notes](#log-notes)). |
 | Work to track: next, delegated, a decision, a follow-up | `queue(action="add", cwd=..., kind=..., text=...)` | `queue(action="list", cwd=...)` to see it; `set`, `close` by `id` (or `agent`). Never keep it in scratch files. |
+| A queue item id (`ex-4`) | `queue(action="list", id="ex-4")` | A `find` whose query has an item id's shape and names no doc leads `next_steps` with this call. |
 | Duplicate doc ID response | `doctor` (CLI) | Report every conflicting path; don't pick one. |
+
+`fields` narrows what each `find` hit carries, but a hit always keeps
+`doc_id`, `title` and, on a sensitive doc, `advisory`, so every hit can be
+read.
 
 ## Failures
 
@@ -60,7 +65,12 @@ with `{"ok": false, "error": "vault 'x' is unreadable ...: <OS error naming
 the path>"}`. Its `next_steps` say what to check (the configured vault path
 exists, this process may read it) instead of calling a tool. Never read it as
 "no such doc": an empty vault that can be read stays `ok`, a configured
-indexed folder that does not exist is absent.
+indexed folder that does not exist is absent. On macOS, "operation not
+permitted" is the privacy block, and its `next_steps` is one step: grant the
+app the server runs under (named by its bundle id from
+`__CFBundleIdentifier` when the environment carries it) access to the denied
+folder in System Settings > Privacy & Security, then reopen that app and
+retry.
 
 ## Sensitivity
 
@@ -81,7 +91,7 @@ The same retrieval as console subcommands, emitting the same `{ok, ...}` JSON:
 | The command surface | `severino-vault-mcp describe` |
 | Ranked section menu | `severino-vault-mcp find <query>` |
 | Some sections or a whole body | `severino-vault-mcp read <doc_id> [--sections <slug> ...] [--fields outline]` |
-| Open log entries, or close one | `severino-vault-mcp log-entries list <doc_id> [--contains <text>]`, `log-entries close <doc_id> --match <text> --resolution <text>` |
+| Open log entries, or close them | `severino-vault-mcp log-entries list <doc_id> [--contains <text>]`, `log-entries close <doc_id> [--line <n>] --match <text> --resolution <text>`, `log-entries close <doc_id> --items '<json object>' ...` |
 | A project's work queue | `severino-vault-mcp queue <list\|add\|set\|close> [id] --cwd <dir> ...` (see [Work queue](#work-queue)) |
 | Move or rename a doc | `severino-vault-mcp move-doc <to> --doc-id <id> [--with-folder]` |
 | The frontmatter rules as JSON Schema | `severino-vault-mcp schema --json-schema [--vault labs\|edu]` (see [Frontmatter as JSON Schema](#frontmatter-as-json-schema)) |
@@ -385,6 +395,15 @@ and the result passes the same introduced-problems check as any update.
 empty is not written: every writer leaves the key
 out, which every reader takes as no value.
 
+`set_frontmatter` (and `update-frontmatter`) names its doc by
+`relative_path` when given: a registered doc as every tool names one, where
+a `doc_id` beside it is a field change (refused when it differs), or the
+vault path of a file without frontmatter, which `doc_id` registers. Without
+`relative_path`, `doc_id` is the reference (a doc_id, title or vault path)
+and must name a registered doc; it is not written as a change. One that
+names no doc is refused, with a `find` step and the call that registers a
+file under that id; a call with neither is refused.
+
 A doc_type may name its own required set in its document schema
 (`schema --contract` carries them under `doc_type_required_fields`); it
 replaces the profile's `required_fields` for that type, and a create
@@ -465,6 +484,17 @@ at a line near 2,000 characters), the `outline`, and `next_steps` naming a
 sections read and `fields=["body"]`, which returns the whole body at any size.
 The CLI's `read` prints the whole body.
 
+An append-only doc reads differently with no `sections` and no `fields`:
+one whose last H2 and each H2 right before it carry one heading text stamped
+with an ISO 8601 date-time to the minute or finer, the stamps in time order,
+after at least one H2 that is no entry (a brief). It answers with its newest
+entry: `truncated: true`, the `lead`, `sections` holding that entry's whole
+block (every "(part N)" piece, under a slug that reads the same block), the
+condensed `outline`, and `next_steps` naming the H2 before it and
+`fields=["body"]`. It does so only when the entry is within 20,000 characters
+and the answer is shorter than the whole read; otherwise the read is as
+above. Fields that name `body`, and the CLI's `read`, return the whole body.
+
 The `outline` (also `fields=["outline"]`) lists each section in order:
 `section` (its slug), `heading_path`, and `chars`, the size of what reading
 that entry returns. The outline of a bounded (`truncated`) answer is
@@ -488,6 +518,36 @@ One resolver, `sections.Address`, reads every form. A name that matches no
 section returns `section_error` and `available_sections` (the outline); one
 that matches several returns `section_error` and `candidates`, the names that
 each read one of them. Neither releases text.
+
+## Log notes
+
+`log_entries` works a log note's entries: each top-level bullet of its body
+is one, numbered by its line in the file and closed once its text carries
+` → <resolution>`. `list` returns `{line, text}` per entry (`fields` adds
+`closed` and `resolution`), open ones unless `open_only=false`.
+
+`close` (on an open entry) and `annotate` (on a closed one, replacing its
+resolution, or with `reopen=true` removing it) name their entry by `match`,
+text the entry contains, ignoring case, as written or as it reads inside a
+JSON string (so text copied from a list's JSON, escaped quotes included,
+matches). `match` alone must be in exactly one entry of the state the action
+works; several are refused with `candidates` (`{line, text}`, at most 10).
+`line` is honored only together with `match`, and only while the entry on
+that line still contains `match` and is in the state the action works;
+otherwise nothing is written, and when the text moved and one
+entry of that state does contain it, the refusal names its line and its
+first step is the same call with that `line`. A `line` without `match` is
+refused.
+
+`close` with `items`, a list of `{match, line?, resolution?}` (each
+resolution defaulting to the call's), closes several entries in one write
+and takes no `match`, `line` or `reopen` of its own. The answer carries
+`count` and `results`, one object per item in the order given: `{ok, line,
+text}` for an entry it closed, or a failure envelope (`error` prefixed
+`items[<i>]:`, `next_steps`, `candidates` when ambiguous) with the item's
+`match`, and its `line` when given. An item naming an entry an earlier item closes is
+refused. The call's `ok` is false when any item was refused, the others
+closed; when none closed, nothing is written.
 
 ## Section edits
 
