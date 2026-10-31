@@ -20,6 +20,7 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vaults"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
 )
@@ -68,8 +69,22 @@ func Serve(ctx context.Context, env config.Env, log io.Writer) error {
 	}
 	reg := vaults.Build(ctx, env, log)
 	defer reg.Close()
+	return serve(ctx, reg, os.Stdin, os.Stdout, resumed, log)
+}
+
+// startIndex begins building a vault's index without waiting for it.
+var startIndex = func(l *vault.Loader) { go l.Index(false) }
+
+// serve answers one session over in and out until ctx ends. Each vault's
+// index starts building before the session connects, so the first call of a
+// client that never sends notifications/initialized (a stateless one, or one
+// a handoff resumed) finds it building or ready.
+func serve(ctx context.Context, reg *vaults.Registry, in io.Reader, out io.Writer, resumed *handoff, log io.Writer) error {
+	for _, v := range reg.Vaults {
+		startIndex(v.Loader)
+	}
 	bin := watchBinary()
-	f := newFront(os.Stdin, os.Stdout, bin, log)
+	f := newFront(in, out, bin, log)
 	f.takeOver = func(h handoff) error { return bin.takeOver(h, reg.Close) }
 	opts := &mcp.ServerSessionOptions{}
 	if resumed != nil {
@@ -107,13 +122,10 @@ func newServer(reg *vaults.Registry, log io.Writer, bin *binaryWatch) *mcp.Serve
 	instructions := strings.Join(append([]string{Instructions}, reg.Instructions...), "\n")
 	s := mcp.NewServer(&mcp.Implementation{Name: "severino-vault-mcp", Version: Version()},
 		&mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{},
-			// Each vault's index builds once the client is connected, so the
-			// first search finds it ready and the handshake never waits on it.
-			InitializedHandler: func(context.Context, *mcp.InitializedRequest) {
-				for _, v := range reg.Vaults {
-					go v.Loader.Index(false)
-				}
-			}})
+			// Every vault's docs, and a provider's tool names, are one
+			// person's, so no shared cache may keep an answer. This runs
+			// under the server's lock and must not call back into it.
+			SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.CacheScope = "private" }})
 	h := &handlers{reg: reg, bin: bin, log: log}
 	taken := h.registerCore(s)
 	for _, p := range reg.Providers {

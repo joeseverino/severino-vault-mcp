@@ -73,8 +73,9 @@ duplicate-ID exclusion, section chunking and ranking, the sensitivity gate and
 the 1Password unlock, schema profiles, frontmatter parsing and serialization, atomic
 writes, path validation, the work queue, daily notes and `doctor`. On top:
 
-Each vault's index builds once the client finishes connecting, so the first
-search finds it ready and the handshake never waits on it. A call trusts the
+Each vault's index starts building when the server process starts, before
+any client message, so the first search finds it building or ready whatever
+protocol the client speaks, and the handshake never waits on it. A call trusts the
 index for `SVMC_CACHE_SECONDS` (default 30); after that it
 stats every note, the aliases file and the projects folder, and rebuilds
 only when one of them changed.
