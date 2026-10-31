@@ -202,7 +202,10 @@ grammar and its tests; `Parse(Format(item)) == item`.
 - `<body note>` is the doc holding the item's detail, by its file name
   without `.md` (its vault path where another doc shares the name); the
   tool's `body` is that doc's doc_id. A doc with no such name is written as
-  `[body:: <doc_id>]`.
+  `[body:: <doc_id>]`. A `body` that cannot be a doc_id (more than one word)
+  is the detail itself: the call is refused, writing nothing, and its next
+  step is the `write_doc` create that holds the detail followed by the same
+  call with `body` the new doc's id.
 - `<text>` is one line, written with a backslash before anything a parser
   would read as a field, a date, a `#queue` or `#owner` tag, or a trailing
   body link.

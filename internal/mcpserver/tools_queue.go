@@ -27,7 +27,7 @@ func (h *handlers) queue() coreTool {
 		"all", boolean("list: every queue."),
 		"id", optStr("set, close, move: the item's id, e.g. example-3. merge: the duplicate that closes. list: one id or several, comma-separated, read whole "+
 			"from any queue with every status unless status is given; missing names the ids no queue holds."),
-		"body", optStr("add, set: the doc_id of the doc holding the item's detail; it must exist (\"\" removes it on set)."),
+		"body", optStr("add, set: a doc_id, of the doc holding the item's detail; it must exist (\"\" removes it on set). Never the detail itself: write that with write_doc and pass the new doc's doc_id."),
 		"agent", optStr("add: the worker's agent id. list: only that agent's items. set, close: the item by agent instead of id; set with id writes the agent onto that item."),
 		"origin", optStr("add: the sending session's repo or working directory. list: only items from it."),
 		"include_origin", boolean("list: also delegated items anywhere whose origin is this repo."),

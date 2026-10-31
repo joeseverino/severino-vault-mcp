@@ -2,7 +2,6 @@ package core
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -459,6 +458,16 @@ func (s *queueStore) byProject(a QueueArgs) (queueProject, *jsonx.Obj) {
 		}
 	}
 	meant := owner[closest(given, names, 1)[0]]
+	args := callArgs(a)
+	return queueProject{}, failNext(fmt.Sprintf("no project, queue prefix or repo is %q; the closest is project %q, and the projects are %s",
+		given, meant, pystr.Quoted(projectNames(s.projects))),
+		qcall(append(args, "project", meant)...),
+		qcall("action", "list", "all", true, "fields", []string{"id", "project"})+" to see the projects that have queues")
+}
+
+// callArgs are the arguments of a's call that say which item and what work,
+// the start of a step that repeats it.
+func callArgs(a QueueArgs) []any {
 	args := []any{"action", a.Action}
 	if a.ID != "" {
 		args = append(args, "id", a.ID)
@@ -469,10 +478,7 @@ func (s *queueStore) byProject(a QueueArgs) (queueProject, *jsonx.Obj) {
 	if a.Text != nil {
 		args = append(args, "text", pystr.Strip(*a.Text))
 	}
-	return queueProject{}, failNext(fmt.Sprintf("no project, queue prefix or repo is %q; the closest is project %q, and the projects are %s",
-		given, meant, pystr.Quoted(projectNames(s.projects))),
-		qcall(append(args, "project", meant)...),
-		qcall("action", "list", "all", true, "fields", []string{"id", "project"})+" to see the projects that have queues")
+	return args
 }
 
 // byRepo is the project whose repos list holds the first candidate any
@@ -981,11 +987,6 @@ func checkInput(a QueueArgs) error {
 			return fmt.Errorf("blocked_by %q is not an item id such as example-3", ref)
 		}
 	}
-	if a.Body != nil && a.Action != "list" {
-		if v := pystr.Strip(*a.Body); v != "" && !queue.ValidToken(v) {
-			return fmt.Errorf("body %q must be %s", v, queue.TokenRule)
-		}
-	}
 	for _, r := range commaList(a.Repos) {
 		if !queue.ValidRepo(r) {
 			return fmt.Errorf("repos %q must each be a repository name, %s, without @", r, queue.TokenRule)
@@ -1063,14 +1064,31 @@ func commaList(given []string) []string {
 	return out
 }
 
-// checkBody refuses a body that names no doc.
-func (s *queueStore) checkBody(a QueueArgs) error {
-	if a.Body != nil {
-		if body := pystr.Strip(*a.Body); body != "" {
-			if errs := s.v.Profile.DocRefProblems("body", body, s.v.Loader.Index(false).Has); len(errs) > 0 {
-				return errors.New(strings.Join(errs, "; "))
+// checkBody refuses a body that names no doc, in p's queue, with retry the
+// call to make once it is fixed. A body that cannot be a doc_id (more than
+// one word) is the detail itself, so the step writes it into a doc of its
+// own first.
+func (s *queueStore) checkBody(a QueueArgs, p queueProject, retry ...any) *jsonx.Obj {
+	if a.Body == nil {
+		return nil
+	}
+	body := pystr.Strip(*a.Body)
+	if body == "" {
+		return nil
+	}
+	if !queue.ValidToken(body) {
+		name := "<title>"
+		if a.Text != nil {
+			if words := strings.Fields(pystr.Strip(*a.Text)); len(words) > 0 {
+				name = sections.Slugify(strings.Join(words[:min(len(words), 6)], " "))
 			}
 		}
+		return failNext("body takes the doc_id of a doc holding the item's detail, not the detail itself; a doc_id is "+queue.TokenRule,
+			Call("write_doc", "mode", "create", "relative_path", path.Join(p.dir, name+".md"), "body", body)+
+				" to hold the detail, then "+qcall(append(retry, "body", "<its doc_id>")...))
+	}
+	if errs := s.v.Profile.DocRefProblems("body", body, s.v.Loader.Index(false).Has); len(errs) > 0 {
+		return failNext(strings.Join(errs, "; "), qcall(retry...)+" with what the error names fixed")
 	}
 	return nil
 }
@@ -1108,8 +1126,8 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 	if f != nil {
 		return f
 	}
-	if err := s.checkBody(a); err != nil {
-		return failNext(err.Error(), retry("with what the error names fixed"))
+	if f := s.checkBody(a, p, append(callArgs(a), "project", p.name)...); f != nil {
+		return f
 	}
 	created := false
 	if !d.exists {
@@ -1344,8 +1362,8 @@ func (s *queueStore) set(a QueueArgs) *jsonx.Obj {
 	if f != nil {
 		return f
 	}
-	if err := s.checkBody(a); err != nil {
-		return failNext(err.Error(), qcall("action", "set", "id", id)+" with what the error names fixed")
+	if f := s.checkBody(a, p, "action", "set", "id", id); f != nil {
+		return f
 	}
 	held := ""
 	return warnHeld(s.edit(p, id, a, func(it *queue.Item) *jsonx.Obj {
