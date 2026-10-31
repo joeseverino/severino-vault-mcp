@@ -9,9 +9,11 @@ package core
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/config"
@@ -505,6 +507,118 @@ func bound(base *jsonx.Obj, d *vault.Doc) *jsonx.Obj {
 	return steer(base, steps...)
 }
 
+// headingStamp is an ISO 8601 date-time in a heading: a calendar date, T or
+// a space, a clock time to the minute or finer, and an optional zone. A date
+// alone is no stamp: people title sections by day, while an appender stamps
+// each entry with the moment it wrote it.
+var headingStamp = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?\b`)
+
+// stampLayouts parse a headingStamp match once its separator is T and its
+// decimal mark a dot.
+var stampLayouts = []string{"2006-01-02T15:04", "2006-01-02T15:04:05.999999999", "2006-01-02T15:04Z07:00",
+	"2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04Z0700", "2006-01-02T15:04:05.999999999Z0700",
+	"2006-01-02T15:04Z07", "2006-01-02T15:04:05.999999999Z07"}
+
+// stamped splits a heading into its text without the stamp and the stamp's
+// time; ok is false for a heading with no valid stamp.
+func stamped(heading string) (stem string, at time.Time, ok bool) {
+	loc := headingStamp.FindStringIndex(heading)
+	if loc == nil {
+		return "", time.Time{}, false
+	}
+	raw := strings.NewReplacer(" ", "T", ",", ".").Replace(heading[loc[0]:loc[1]])
+	for _, layout := range stampLayouts {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return pystr.Strip(heading[:loc[0]]) + "\x00" + pystr.Strip(heading[loc[1]:]), t, true
+		}
+	}
+	return "", time.Time{}, false
+}
+
+// newestEntry is an append-only doc's newest entry: the block of its last
+// H2, when that H2 and each H2 right before it carry one heading text
+// stamped with an ISO 8601 date-time, the stamps in time order, and an H2
+// that is no entry (a brief, a summary) comes before them. ok is false for
+// any other doc.
+//
+// A doc that only looks dated is safe here: its read still says truncated,
+// lists every section in the outline with its size, and names the call for
+// the whole body, so a misread costs one call, as the 20,000-character bound
+// does. A section run whose stamps go back in time is a newest-first log or
+// no log at all, and reads as before.
+func newestEntry(d *vault.Doc) (sections.Target, bool) {
+	var h2 []sections.Heading
+	for _, h := range sections.Headings(d.Body) {
+		if h.Level == 2 {
+			h2 = append(h2, h)
+		}
+	}
+	if len(h2) < 2 {
+		return sections.Target{}, false
+	}
+	last := h2[len(h2)-1]
+	stem, newest, ok := stamped(last.Text)
+	if !ok {
+		return sections.Target{}, false
+	}
+	first, later := len(h2)-1, newest
+	for ; first > 0; first-- {
+		s, at, ok := stamped(h2[first-1].Text)
+		if !ok || s != stem {
+			break
+		}
+		if at.After(later) {
+			return sections.Target{}, false
+		}
+		later = at
+	}
+	if first == 0 {
+		return sections.Target{}, false
+	}
+	for _, t := range sections.Targets(d.Body, last.Text) {
+		if t.Line == last.Line {
+			return t, true
+		}
+	}
+	return sections.Target{}, false
+}
+
+// entryRead answers a bare read of an append-only doc with its newest entry,
+// the doc's lead and its outline, and steers the caller to the rest: the
+// section before the entry, or the whole body.
+func entryRead(base *jsonx.Obj, d *vault.Doc, t sections.Target) *jsonx.Obj {
+	text := t.Span(d.Body)
+	name := t.Name()
+	if whole := sections.Slugify(t.Path); len(sections.Address(d.Body, whole)) == 1 && sections.Address(d.Body, whole)[0].Start == t.Start {
+		// A heading split into parts reads whole by its own slug, where the
+		// first part's slug reads that part alone.
+		name = whole
+	}
+	base.Delete("body")
+	base.Set("truncated", true)
+	leadText := lead(d)
+	base.Set("lead", leadText)
+	base.Set("sections", []*jsonx.Obj{jsonx.New("section", name, "heading_path", t.Path, "body", text)})
+	condensed, omitted := boundedOutline(d, BoundedAnswerChars-utf8.RuneCountInString(leadText))
+	base.Set("outline", condensed)
+	var steps []string
+	var before string
+	for _, h := range sections.Headings(d.Body) {
+		if h.Level == 2 && h.Line < t.Line {
+			before = h.Text
+		}
+	}
+	steps = append(steps, Call("read_doc", "doc_id", d.DocID, "sections", []string{before})+
+		" for the section before the newest entry, or name any other from outline by slug, heading path or 1-based position")
+	if omitted > 0 {
+		steps = append(steps, Call("read_doc", "doc_id", d.DocID, "fields", []string{"outline"})+
+			fmt.Sprintf(" for the full outline: %d more sections are not listed here", omitted))
+	}
+	steps = append(steps, Call("read_doc", "doc_id", d.DocID, "fields", []string{"body"})+
+		fmt.Sprintf(" for the whole body, %d characters", utf8.RuneCountInString(d.Body)))
+	return steer(base, steps...)
+}
+
 // BoundedAnswerChars is the most a bounded read's lead and outline take
 // together, measured as compact JSON: a doc with hundreds of sections
 // answers in about as much as a short runbook.
@@ -662,6 +776,15 @@ func release(base *jsonx.Obj, d *vault.Doc, refs []string, advisory string, boun
 		return narrow(base, d, refs, entries)
 	}
 	if bounded {
+		// An append-only doc reads as its newest entry, when that answer is
+		// the shorter: a doc of one entry and little else reads whole.
+		if t, ok := newestEntry(d); ok && utf8.RuneCountInString(t.Span(d.Body)) <= BoundedBodyChars {
+			whole := base.Clone()
+			whole.Delete("outline")
+			if e := entryRead(base.Clone(), d, t); len(jsonx.Compact(e)) < len(jsonx.Compact(whole)) {
+				return e
+			}
+		}
 		return bound(base, d)
 	}
 	return base

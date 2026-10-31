@@ -225,3 +225,123 @@ last_reviewed: 2026-05-01
 		t.Fatal(steps)
 	}
 }
+
+// reportDoc writes a doc of a lead, a brief and the given H2 sections, in
+// that order, and returns its body.
+func reportDoc(t *testing.T, root, docID string, entries ...string) string {
+	t.Helper()
+	body := "# A report\n\n## Brief\n\n" + strings.Repeat("What was asked, and why. ", 60) + "\n"
+	for _, e := range entries {
+		body += "\n" + e
+	}
+	body = strings.TrimSuffix(body, "\n")
+	tk.Doc(t, filepath.Join(root, "04 Reference", docID+".md"), `
+doc_id: `+docID+`
+title: Report `+docID+`
+doc_type: reference
+system: Example
+environment: other
+status: active
+sensitivity: internal
+last_reviewed: 2026-05-01
+`, body)
+	return body
+}
+
+func entry(heading string, words int) string {
+	return "## " + heading + "\n\n" + strings.Repeat("Done and found. ", words) + "\n\n### Gates\n\ncheck exit 0\n"
+}
+
+// An append-only doc, whose last H2 headings repeat one heading stamped with
+// an ISO 8601 date-time, reads by default as its newest entry, whole however
+// many parts it splits into, with the outline and the calls for the rest.
+func TestReadDocOfAnAppendOnlyDocReturnsItsNewestEntry(t *testing.T) {
+	root := tk.FakeVault(t)
+	newest := entry("Update 2026-10-31 04:47:43", 300)
+	body := reportDoc(t, root, "report-entries", entry("Update 2026-10-30 22:15:37", 300), newest)
+	v := tk.Vault(root)
+	r := core.ReadDoc(v, "report-entries", core.ReadArgs{})
+	secs := tk.Hits(r, "sections")
+	if r.Has("body") || !r.Bool("truncated") || !r.Bool("body_released") || len(secs) != 1 || !r.Has("outline") || r.Str("lead") != "# A report\n" {
+		t.Fatalf("keys %v", r.Keys())
+	}
+	got := secs[0].Str("body")
+	if got != strings.TrimSuffix(newest, "\n") || secs[0].Str("heading_path") != "Update 2026-10-31 04:47:43" {
+		t.Fatalf("newest entry: %d chars, want %d; heading_path %q", utf8.RuneCountInString(got), utf8.RuneCountInString(newest), secs[0].Str("heading_path"))
+	}
+	again := tk.Hits(core.ReadDoc(v, "report-entries", core.ReadArgs{Sections: []string{secs[0].Str("section")}}), "sections")
+	if len(again) != 1 || again[0].Str("body") != got {
+		t.Fatalf("section %q does not read the same entry back", secs[0].Str("section"))
+	}
+	steps := strings.Join(strs(r, "next_steps"), "\n")
+	if !strings.Contains(steps, `read_doc(doc_id="report-entries", sections=["Update 2026-10-30 22:15:37"])`) ||
+		!strings.Contains(steps, `read_doc(doc_id="report-entries", fields=["body"])`) {
+		t.Fatal(steps)
+	}
+	for name, a := range map[string]core.ReadArgs{
+		"fields body":       {View: core.View{Fields: []string{"body"}}},
+		"fields title body": {View: core.View{Fields: []string{"title", "body"}}},
+		"the CLI's view":    {View: core.View{Full: true}},
+	} {
+		if w := core.ReadDoc(v, "report-entries", a); w.Str("body") != body || w.Has("truncated") || w.Has("sections") {
+			t.Errorf("%s returns the whole body: %d chars, want %d", name, utf8.RuneCountInString(w.Str("body")), utf8.RuneCountInString(body))
+		}
+	}
+}
+
+// A doc that only looks dated reads whole: a date without a clock time, an
+// invalid stamp, stamps going back in time, and a doc of entries alone.
+func TestReadDocOfADocThatOnlyLooksDatedReadsWhole(t *testing.T) {
+	root := tk.FakeVault(t)
+	cases := map[string][]string{
+		"date only":     {entry("Notes 2026-10-30", 300), entry("Notes 2026-10-31", 300)},
+		"invalid stamp": {entry("Run 2026-10-30 10:00", 300), entry("Run 2026-13-45 10:00", 300)},
+		"newest first":  {entry("Run 2026-10-31 10:00", 300), entry("Run 2026-10-30 10:00", 300)},
+		"undated last":  {entry("Run 2026-10-30 10:00", 300), entry("Wrap-up", 300)},
+	}
+	i := 0
+	for name, entries := range cases {
+		i++
+		id := "report-looks-dated-" + strconv.Itoa(i)
+		body := reportDoc(t, root, id, entries...)
+		if r := core.ReadDoc(tk.Vault(root), id, core.ReadArgs{}); r.Str("body") != body || r.Has("sections") {
+			t.Errorf("%s: keys %v", name, r.Keys())
+		}
+	}
+	only := "Lead.\n\n" + entry("Run 2026-10-30 10:00", 300) + "\n" + entry("Run 2026-10-31 10:00", 300)
+	only = strings.TrimSuffix(only, "\n")
+	tk.Doc(t, filepath.Join(root, "04 Reference", "only-entries.md"), `
+doc_id: report-only-entries
+title: Only Entries
+doc_type: reference
+system: Example
+environment: other
+status: active
+sensitivity: internal
+last_reviewed: 2026-05-01
+`, only)
+	if r := core.ReadDoc(tk.Vault(root), "report-only-entries", core.ReadArgs{}); r.Str("body") != only {
+		t.Errorf("a doc of entries alone reads whole: keys %v", r.Keys())
+	}
+}
+
+// A one-entry report whose brief is short reads whole, since the entry,
+// outline and lead would be the longer answer.
+func TestReadDocOfAnAppendOnlyDocReadsWholeWhenThatIsShorter(t *testing.T) {
+	root := tk.FakeVault(t)
+	body := "# A report\n\n## Brief\n\nWhat was asked.\n\n" + strings.TrimSuffix(entry("Update 2026-10-31 04:47:43", 300), "\n")
+	tk.Doc(t, filepath.Join(root, "04 Reference", "report-one-entry.md"), `
+doc_id: report-one-entry
+title: Report One Entry
+doc_type: reference
+system: Example
+environment: other
+status: active
+sensitivity: internal
+last_reviewed: 2026-05-01
+`, body)
+	r := core.ReadDoc(tk.Vault(root), "report-one-entry", core.ReadArgs{})
+	if r.Str("body") != body || r.Has("sections") {
+		t.Fatalf("keys %v", r.Keys())
+	}
+}
