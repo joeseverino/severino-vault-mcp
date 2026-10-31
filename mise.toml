@@ -156,6 +156,21 @@ description = "Score retrieval on the fixture vault; SVMC_EVAL_VAULT scores a re
 # --cases <file>. No usage spec, so mise forwards them as given.
 run = "go run ./internal/evals/cmd/evals"
 
+[tasks."audit:evals"]
+description = "The retrieval eval with every miss listed, read-only: hit@1, hit@3, MRR and response sizes per backend on the fixture vault, or on a real vault with --vault (cases from evals/local/cases.json unless --cases)"
+usage = '''
+flag "--vault <path>" help="A real vault to score, read-only (default: $SVMC_EVAL_VAULT, else the fixture)"
+flag "--cases <file>" help="The case file (default: the fixture's, or evals/local/cases.json with a real vault)"
+flag "--backends <names>" help="Comma-separated backends to score (default: every one)"
+flag "--json" help="Print the scores as JSON, for a script"
+'''
+# An auditor runs it, so the build's cache is kept in var/ with the rest of
+# what this checkout writes.
+env = { GOCACHE = "{{config_root}}/var/go-build" }
+run = '''
+go run ./internal/evals/cmd/evals -misses ${usage_vault:+"-vault=$usage_vault"} ${usage_cases:+"-cases=$usage_cases"} ${usage_backends:+"-backends=$usage_backends"} ${usage_json:+-json}
+'''
+
 [tasks.install]
 description = "Build severino-vault-mcp into ~/.local/bin and print its --fingerprint"
 # mise points GOBIN at the selected Go's own bin, so `go install` would land
