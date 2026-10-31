@@ -88,13 +88,24 @@ var outputSchemas = map[string]json.RawMessage{
 			"ok", ty("boolean"), "id", ty("string"), "project", ty("string"), "status", ty("string"), "resolution", ty("string"),
 			"no_op", ty("boolean"), "warning", ty("string"), "error", ty("string"), "next_steps", textList()))),
 	)),
-	"set_frontmatter": outSchema(nil),
-	"write_doc":       outSchema(nil),
+	"set_frontmatter": outSchema(writeProps().Merge(jsonx.New("changed_fields", textList(), "message", ty("string")))),
+	// candidates are the heading paths an ambiguous heading matches,
+	// subsections the ones a replaced section would drop, and count and
+	// sections how often and where an ambiguous old_text occurs.
+	"write_doc": outSchema(writeProps().Merge(jsonx.New(
+		"mode", ty("string"), "heading", ty("string"),
+		"candidates", textList(), "subsections", textList(), "count", ty("integer"), "sections", textList()))),
 	"move_doc": outSchema(jsonx.New(
 		"doc_id", ty("string"),
 		"folder", jsonx.New("type", "object", "properties", jsonx.New("from", ty("string"), "to", ty("string"))),
 	).Merge(moveProps())),
 	"move_folder": outSchema(moveProps()),
+}
+
+// writeProps are what a set_frontmatter or write_doc write reports.
+func writeProps() *jsonx.Obj {
+	return jsonx.New("no_op", ty("boolean"), "doc_id", ty("string"), "relative_path", ty("string"),
+		"wrote_bytes", ty("integer"), "next_step", ty("string"))
 }
 
 // moveProps are what move_doc and move_folder share: the move, the links it
