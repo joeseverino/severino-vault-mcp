@@ -82,8 +82,16 @@ var outputSchemas = map[string]json.RawMessage{
 		"relative_path", ty("string"), "exists", ty("boolean"), "created_queue", ty("boolean"), "fallback", ty("string"),
 		// item is one of items; the reference keeps the item shape out of tools/list twice.
 		"item", jsonx.New("$ref", "#/properties/items/items"), "no_op", ty("boolean"),
-		"owner", ty("string"), "count", ty("integer"), "items", records(core.QueueItemFields),
+		// agent and owner name who holds an item a claim was refused.
+		"agent", ty("string"), "owner", ty("string"),
+		"count", ty("integer"), "counts", jsonx.New("type", "object", "properties", jsonx.New("kind", tally(), "status", tally())),
+		"items", records(core.QueueItemFields), "missing", textList(),
 		"skipped_restricted", textList(), "unparsed_lines", ty("integer"),
+		// A merge or a move: the old item as it closed, the items whose
+		// blocked_by now name the one that carries the work, and, for one
+		// that failed part way, the step that failed and what came before it.
+		"merged", closedItem(), "moved", closedItem(), "dependents", textList(),
+		"failed_step", ty("string"), "written", textList(),
 		"results", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"ok", ty("boolean"), "id", ty("string"), "project", ty("string"), "status", ty("string"), "resolution", ty("string"),
 			"no_op", ty("boolean"), "warning", ty("string"), "error", ty("string"), "next_steps", textList()))),
@@ -128,6 +136,15 @@ func moveProps() *jsonx.Obj {
 		"repairs", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"tool", jsonx.New("enum", []string{"set_frontmatter", "write_doc"}), "arguments", ty("object")))))
 }
+
+// closedItem is an item as a close, merge or move left it.
+func closedItem() *jsonx.Obj {
+	return jsonx.New("type", "object", "properties", jsonx.New(
+		"id", ty("string"), "project", ty("string"), "status", ty("string"), "resolution", ty("string")))
+}
+
+// tally counts items by one field's value.
+func tally() *jsonx.Obj { return jsonx.New("type", "object", "additionalProperties", ty("integer")) }
 
 func ty(t any) *jsonx.Obj { return jsonx.New("type", t) }
 
