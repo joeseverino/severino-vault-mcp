@@ -18,8 +18,6 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 )
 
-const nextStep = "run any downstream vault metadata sync if your workflow uses one"
-
 func writeFailed(err error) *jsonx.Obj { return jsonx.Fail("write failed: " + err.Error()) }
 
 // readOnly refuses a write into a read-only folder, or returns nil.
@@ -374,7 +372,7 @@ func applyChanges(text, rel, archive string, c Changes, p *schema.Profile, idx *
 	changed = append(changed, removed...)
 	slices.Sort(changed)
 	return frontmatter.Serialize(fm) + body, jsonx.New("ok", true, "doc_id", docID, "relative_path", rel,
-		"changed_fields", changed, "next_step", nextStep)
+		"changed_fields", changed)
 }
 
 // unsetFields removes c.Unset from fm and returns the keys it removed. A field the doc's type (or the archive) requires, or one the same
@@ -433,7 +431,7 @@ func createBlock(text, rel, archive string, c Changes, p *schema.Profile, idx *v
 		return text, jsonx.Fail(strings.Join(errs, "; "))
 	}
 	out := frontmatter.Serialize(fm) + text
-	return out, jsonx.New("ok", true, "doc_id", c.Str("doc_id"), "relative_path", rel, "wrote_bytes", len(out), "next_step", nextStep)
+	return out, jsonx.New("ok", true, "doc_id", c.Str("doc_id"), "relative_path", rel, "wrote_bytes", len(out))
 }
 
 // checkNew is every problem with a new block at rel: the profile's rules
@@ -487,7 +485,7 @@ func TouchReviewed(l *vault.Loader, relativePath string, p *schema.Profile) *jso
 			return text
 		}
 		fm.Set("last_reviewed", reviewed)
-		out = jsonx.New("ok", true, "doc_id", docID, "relative_path", rel, "changed_fields", []string{"last_reviewed"}, "next_step", nextStep)
+		out = jsonx.New("ok", true, "doc_id", docID, "relative_path", rel, "changed_fields", []string{"last_reviewed"})
 		return frontmatter.Serialize(fm) + body
 	})
 	if err != nil {

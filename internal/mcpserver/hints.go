@@ -79,7 +79,7 @@ var outputSchemas = map[string]json.RawMessage{
 		"count", ty("integer"), "entries", records(core.EntryFields),
 		"candidates", jsonx.New("type", "array", "items", ty("object")),
 		"relative_path", ty("string"), "action", ty("string"), "line", ty("integer"), "text", ty("string"),
-		"no_op", ty("boolean"), "wrote_bytes", ty("integer"), "next_step", ty("string"),
+		"no_op", ty("boolean"), "wrote_bytes", ty("integer"),
 		// results answers items: each entry closed, or why it was not.
 		"results", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"ok", ty("boolean"), "line", ty("integer"), "text", ty("string"), "match", ty("string"),
@@ -158,7 +158,7 @@ func undeclared(tool string, o *jsonx.Obj) []string {
 // writeProps are what a set_frontmatter or write_doc write reports.
 func writeProps() *jsonx.Obj {
 	return jsonx.New("no_op", ty("boolean"), "doc_id", ty("string"), "relative_path", ty("string"),
-		"wrote_bytes", ty("integer"), "next_step", ty("string"))
+		"wrote_bytes", ty("integer"))
 }
 
 // moveProps are what move_doc and move_folder share: the move, the links it

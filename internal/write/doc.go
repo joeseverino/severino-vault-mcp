@@ -132,7 +132,7 @@ func createDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.
 		return jsonx.Fail("write failed: " + err.Error())
 	}
 	l.Index(true)
-	return jsonx.New("ok", true, "doc_id", c.Str("doc_id"), "relative_path", rel, "wrote_bytes", len(text), "next_step", nextStep)
+	return jsonx.New("ok", true, "doc_id", c.Str("doc_id"), "relative_path", rel, "wrote_bytes", len(text))
 }
 
 func existsProblem(rel string) string {
@@ -320,7 +320,7 @@ func editBody(l *vault.Loader, relativePath string, p *schema.Profile, edit rawE
 	if reindex {
 		l.Index(true)
 	}
-	return out.Set("wrote_bytes", size).Set("next_step", nextStep)
+	return out.Set("wrote_bytes", size)
 }
 
 // spliceSection rewrites the section heading names in body; heading ""
