@@ -91,30 +91,29 @@ var outputSchemas = map[string]json.RawMessage{
 	"set_frontmatter": outSchema(nil),
 	"write_doc":       outSchema(nil),
 	"move_doc": outSchema(jsonx.New(
-		"doc_id", ty("string"), "from", ty("string"), "to", ty("string"),
+		"doc_id", ty("string"),
 		"folder", jsonx.New("type", "object", "properties", jsonx.New("from", ty("string"), "to", ty("string"))),
-		"links", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties",
-			jsonx.New("relative_path", ty("string"), "count", ty("integer")))),
-		"skipped_restricted", textList(), "failed", textList(),
-	).Merge(movePlanProps())),
-	"move_folder": outSchema(jsonx.New(
-		"from", ty("string"), "to", ty("string"),
+	).Merge(moveProps())),
+	"move_folder": outSchema(moveProps()),
+}
+
+// moveProps are what move_doc and move_folder share: the move, the links it
+// rewrote, the writes that failed with the calls that repair them, and the
+// plan a dry run reports. A doc moved with its folder moves a project as a
+// folder move does.
+func moveProps() *jsonx.Obj {
+	return jsonx.New("dry_run", ty("boolean"), "from", ty("string"), "to", ty("string"),
 		"files", ty("integer"), "docs", ty("integer"),
+		"moves", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
+			"from", ty("string"), "to", ty("string")))),
 		"links", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties",
 			jsonx.New("relative_path", ty("string"), "count", ty("integer")))),
-		"skipped_restricted", textList(),
+		"archive_updates", textList(), "skipped_restricted", textList(),
 		"project", jsonx.New("type", "object", "properties", jsonx.New(
 			"from", ty("string"), "to", ty("string"), "related_projects", textList(), "related_projects_skipped", textList(),
 			"queue", jsonx.New("type", "object", "properties", jsonx.New("doc_id", ty("string"), "relative_path", ty("string"), "title", ty("string"))),
 			"queue_prefix", ty("string"))),
 		"failed", textList(),
-	).Merge(movePlanProps())),
-}
-
-func movePlanProps() *jsonx.Obj {
-	return jsonx.New("dry_run", ty("boolean"), "archive_updates", textList(),
-		"moves", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
-			"from", ty("string"), "to", ty("string")))),
 		"repairs", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"tool", jsonx.New("enum", []string{"set_frontmatter", "write_doc"}), "arguments", ty("object")))))
 }
