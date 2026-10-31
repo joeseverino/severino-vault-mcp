@@ -48,8 +48,25 @@ func TestFindDefaultHitIsTheLeanSet(t *testing.T) {
 func TestFindFieldsSelectHitFields(t *testing.T) {
 	r := masked(tk.Vault(tk.FakeVault(t)), "nginx proxy", "relevance", "tags", "obsidian_path")
 	hit := tk.Hits(r, "hits")[0]
-	if !slices.Equal(hit.Keys(), []string{"obsidian_path", "tags"}) {
-		t.Fatalf("%v: fields keep the record's own order and nothing else", hit.Keys())
+	if !slices.Equal(hit.Keys(), []string{"doc_id", "title", "obsidian_path", "tags"}) {
+		t.Fatalf("%v: fields keep the record's own order, the hit's name, and nothing else", hit.Keys())
+	}
+}
+
+func TestFindHitKeepsItsDocIDAndTitleWhateverTheMask(t *testing.T) {
+	requireRG(t)
+	v := tk.Vault(tk.FakeVault(t))
+	for _, by := range []string{"text", "relevance"} {
+		r := masked(v, "npm https", by, "snippets.text")
+		hits := tk.Hits(r, "hits")
+		if len(hits) == 0 {
+			t.Fatalf("%s: %s", by, jsonx.Compact(r))
+		}
+		for _, h := range hits {
+			if h.Str("doc_id") == "" || h.Str("title") == "" {
+				t.Fatalf("%s: a masked hit lost its name: %s", by, jsonx.Compact(h))
+			}
+		}
 	}
 }
 

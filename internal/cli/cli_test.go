@@ -108,15 +108,15 @@ func TestFindAndReadEmitTheMenu(t *testing.T) {
 func TestFieldsNarrowTheCLIThroughTheSameMask(t *testing.T) {
 	root := tk.FakeVault(t)
 	code, out, _ := run(t, root, "", "find", "nginx proxy", "--fields", "doc_id", "tags")
-	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","tags":["nginx","network-operations"]}`) {
+	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","title":"Add Nginx Proxy Host","tags":["nginx","network-operations"]}`) {
 		t.Fatal(out)
 	}
 	code, out, _ = run(t, root, "", "read", "rb-add-nginx-proxy-host", "--fields", "outline")
 	if code != 0 || strings.Contains(out, `"body"`) || !strings.Contains(out, `"outline":[{"section":"goal","heading_path":"Goal","chars":55}]`) {
 		t.Fatal(out)
 	}
-	code, out, _ = run(t, root, "", "find", "nginx proxy", "--fields", "doc_id", "--fields", "tags")
-	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","tags":["nginx","network-operations"]}`) {
+	code, out, _ = run(t, root, "", "find", "nginx proxy", "--fields", "system", "--fields", "tags")
+	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","title":"Add Nginx Proxy Host","system":"Nginx Proxy Manager","tags":["nginx","network-operations"]}`) {
 		t.Fatalf("a repeated --fields kept only some names: %s", out)
 	}
 	if code, out, _ = run(t, root, "", "find", "nginx", "--fields", "zzcanary"); code != 1 || strings.Contains(out, "zzcanary") {

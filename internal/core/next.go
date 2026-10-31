@@ -11,6 +11,7 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/fsx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/queue"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/sections"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
@@ -134,6 +135,20 @@ func (v *Vault) emptyFind(q string, a FindArgs) []string {
 		steps = append(steps, Call("read_doc", "doc_id", QuickIndexDocID)+" to browse the vault's quick index")
 	}
 	return steps
+}
+
+// itemLookup leads out's next_steps with reading the queue item q names,
+// when q is shaped like an item id and names no doc: an item is a line in a
+// queue note, which find leaves out unless doc_type asks for it, and the
+// queue tool reads it whole by its id.
+func itemLookup(out *jsonx.Obj, q string) {
+	id := pystr.Strip(q)
+	if _, _, ok := queue.SplitID(id); !ok || out.Has("exact_match") {
+		return
+	}
+	steps, _ := out.Get("next_steps")
+	prior, _ := steps.([]string)
+	out.Set("next_steps", append([]string{Call("queue", "action", "list", "id", id) + " to read the queue item the query names"}, prior...))
 }
 
 // unlockSteps is the way to a withheld restricted body for each unlock result.

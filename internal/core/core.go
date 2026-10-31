@@ -334,14 +334,18 @@ func Find(v *Vault, q string, a FindArgs) *jsonx.Obj {
 	if n, _ := out.Get("match_count"); n == 0 {
 		steer(out, v.emptyFind(q, a)...)
 	}
+	if !out.Failed() {
+		itemLookup(out, q)
+	}
 	if m != nil {
 		out = keepOnly(out, findEnvelope...)
 		if rec, ok := out.Get("recommended"); ok {
 			// The quick index's row: what to run, and the doc it points at.
 			out.Set("recommended", keepOnly(rec.(*jsonx.Obj), "intent", "command", "target_doc_id"))
 		}
-		// A sensitive hit's advisory travels with it whatever the mask.
-		cutEach(out, "hits", m.with("advisory"))
+		// A hit keeps what names it, and a sensitive hit its advisory, whatever
+		// the mask: a hit without its doc_id cannot be read.
+		cutEach(out, "hits", m.with("doc_id", "title", "advisory"))
 	}
 	budget(out, q, a)
 	return out

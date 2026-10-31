@@ -989,3 +989,19 @@ func TestTouchReviewedTakesADocIDATitleOrAPath(t *testing.T) {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+func TestFindAQueryShapedLikeAnItemIDLeadsWithTheQueueRead(t *testing.T) {
+	v := tk.Vault(tk.FakeVault(t))
+	for _, by := range []string{"relevance", "text"} {
+		r := findBy(v, " vmcp-104 ", by)
+		steps, _ := tk.Get(r, "next_steps").([]string)
+		if len(steps) == 0 || !strings.HasPrefix(steps[0], `queue(action="list", id="vmcp-104")`) {
+			t.Fatalf("%s: %s", by, jsonx.Compact(r))
+		}
+	}
+	for _, q := range []string{"nginx proxy", "vmcp", "daily-20260619"} {
+		if steps := jsonx.Compact(tk.Get(find(v, q), "next_steps")); strings.Contains(steps, "queue(") {
+			t.Fatalf("%q is no item id, or names a doc: %s", q, steps)
+		}
+	}
+}
