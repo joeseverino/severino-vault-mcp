@@ -232,8 +232,6 @@ closest project).
 
 `log_entries` stays the tool for append-only log notes such as lessons.
 
-After a write, remind the user to run their vault sync.
-
 ## From a shell
 
 Where the tools are not loaded (a hook, a script), the `severino-vault-mcp`
