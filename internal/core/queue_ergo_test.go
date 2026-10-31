@@ -40,3 +40,36 @@ func TestAQueueThatFailsValidationNamesTheSetFrontmatterThatRepairsIt(t *testing
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+// project takes a project's queue prefix or one of its repos as well as its
+// folder name; a value that names nothing is refused with the call that
+// names the project it most likely meant.
+func TestProjectTakesTheQueuePrefixOrARepoAndNamesTheOneMeant(t *testing.T) {
+	_, v := queueVault(t)
+	for _, given := range []string{"ex", "EX", "example-tracker-ext"} {
+		r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "add", Project: given, Kind: "next", Text: new("Filed by " + given)}))
+		if r.Str("project") != "Example Tracker" {
+			t.Fatal(given, jsonx.Compact(r))
+		}
+	}
+	r := core.Queue(v, core.QueueArgs{Action: "add", Project: "exmaple-site", Kind: "next", Text: new("Typo")})
+	refusedWith(t, r, `the closest is project \"example-site\"`,
+		`queue(action=\"add\", kind=\"next\", text=\"Typo\", project=\"example-site\")`)
+	step := tk.Get(r, "next_steps.0").(string)
+	if !strings.HasPrefix(step, `queue(action="add", kind="next", text="Typo", project="example-site")`) {
+		t.Fatal("the first step is not the ready call:", step)
+	}
+}
+
+// A prefix or repo two projects share is refused naming both.
+func TestAPrefixTwoProjectsShareIsRefusedNamingBoth(t *testing.T) {
+	root, v := queueVault(t)
+	tk.Doc(t, filepath.Join(root, "01 Projects/Example Other/index.md"),
+		"doc_id: project-example-other\ntitle: Example Other\ndoc_type: architecture_note\nsystem: Example\n"+
+			"environment: other\nstatus: active\nsensitivity: internal\nqueue_prefix: ex",
+		"# Example Other\n")
+	r := core.Queue(v, core.QueueArgs{Action: "list", Project: "ex"})
+	if r.Bool("ok") || r.Str("error") != `projects "Example Other", "Example Tracker" each use queue_prefix "ex"; give the folder name as project` {
+		t.Fatal(jsonx.Compact(r))
+	}
+}

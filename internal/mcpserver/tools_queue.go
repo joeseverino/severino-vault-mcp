@@ -21,7 +21,7 @@ func (h *handlers) queue() coreTool {
 	input := object(jsonx.New(
 		"action", enum(core.QueueActions, core.QueueActions[0], "list, add, set, close, merge or move."),
 		"vault", h.vaultProp("Which vault."),
-		"project", optStr("The queue's project folder under 01 Projects, or backlog. move: the queue that takes the item (or repo or cwd)."),
+		"project", optStr("The queue's project folder under 01 Projects, its queue_prefix (hq for hq-12) or a repo its index.md lists, or backlog. move: the queue that takes the item (or repo or cwd)."),
 		"repo", optStr("A repository directory name, resolved through index.md repos."),
 		"cwd", optStr("A working directory, resolved to its repository's project."),
 		"all", boolean("list: every queue."),

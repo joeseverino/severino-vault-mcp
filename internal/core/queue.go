@@ -400,20 +400,12 @@ func (s *queueStore) resolve(a QueueArgs) (p queueProject, fallback string, fail
 			given++
 		}
 	}
-	listAll := qcall("action", "list", "all", true, "fields", []string{"id", "project"}) + " to see the projects that have queues"
 	switch {
 	case given > 1:
 		return p, "", failNext("give one of project, repo or cwd", qcall("action", a.Action, "project", "..."))
 	case a.Project != "":
-		for _, match := range []func(queueProject) bool{
-			func(q queueProject) bool { return q.name == a.Project },
-			func(q queueProject) bool { return sameProject(q.name, a.Project) },
-		} {
-			if i := slices.IndexFunc(s.projects, match); i >= 0 {
-				return s.projects[i], "", nil
-			}
-		}
-		return p, "", failNext(fmt.Sprintf("no project %q; one of %s", a.Project, pystr.Quoted(projectNames(s.projects))), listAll)
+		p, f := s.byProject(a)
+		return p, "", f
 	case a.Repo != "":
 		return s.byRepo(a, []string{a.Repo}, a.Repo, "repo "+strconv.Quote(a.Repo))
 	case a.Cwd != "":
@@ -421,6 +413,65 @@ func (s *queueStore) resolve(a QueueArgs) (p queueProject, fallback string, fail
 		return s.byRepo(a, names, repoName(a.Cwd), "cwd "+strconv.Quote(a.Cwd))
 	}
 	return p, "", failNext("name the queue: give project, repo or cwd", qcall("action", a.Action, "cwd", "<the session's working directory>"))
+}
+
+// byProject is the project a.Project names: by folder name, then as its slug,
+// then by queue prefix (the start of its ids, as "hq" for hq-12), then by a
+// repo its index.md lists, each tried across every project before the next.
+// A value none matches is refused with the call that names the project it
+// most likely meant.
+func (s *queueStore) byProject(a QueueArgs) (queueProject, *jsonx.Obj) {
+	given := a.Project
+	for _, stage := range []struct {
+		match func(queueProject) bool
+		each  string
+	}{
+		{func(q queueProject) bool { return q.name == given }, ""},
+		{func(q queueProject) bool { return sameProject(q.name, given) }, "are named " + strconv.Quote(given)},
+		{func(q queueProject) bool { return strings.EqualFold(q.prefix, given) }, "use queue_prefix " + strconv.Quote(given)},
+		{func(q queueProject) bool {
+			return slices.ContainsFunc(q.repos, func(r string) bool { return strings.EqualFold(r, given) })
+		}, "list repo " + strconv.Quote(given)},
+	} {
+		var hits []queueProject
+		for _, q := range s.projects {
+			if stage.match(q) {
+				hits = append(hits, q)
+			}
+		}
+		switch {
+		case len(hits) == 1 || len(hits) > 1 && stage.each == "":
+			return hits[0], nil
+		case len(hits) > 1:
+			return queueProject{}, ambiguous(hits, stage.each, "give the folder name as project")
+		}
+	}
+	// Each name, prefix and repo stands for its project; the closest wins.
+	owner := map[string]string{}
+	var names []string
+	for _, q := range s.projects {
+		for _, n := range append([]string{q.name, q.prefix}, q.repos...) {
+			if _, seen := owner[n]; n != "" && !seen {
+				owner[n] = q.name
+				names = append(names, n)
+			}
+		}
+	}
+	meant := owner[closest(given, names, 1)[0]]
+	args := []any{"action", a.Action}
+	if a.ID != "" {
+		args = append(args, "id", a.ID)
+	}
+	if a.Kind != "" {
+		args = append(args, "kind", a.Kind)
+	}
+	if a.Text != nil {
+		args = append(args, "text", pystr.Strip(*a.Text))
+	}
+	return queueProject{}, failNext(fmt.Sprintf("no project, queue prefix or repo is %q; the closest is project %q, and the projects are %s",
+		given, meant, pystr.Quoted(projectNames(s.projects))),
+		qcall(append(args, "project", meant)...),
+		qcall("action", "list", "all", true, "fields", []string{"id", "project"})+" to see the projects that have queues")
 }
 
 // byRepo is the project whose repos list holds the first candidate any

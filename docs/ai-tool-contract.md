@@ -115,7 +115,11 @@ repos: [example-tracker, example-tracker-ext]   # repository directory names
 ```
 
 A call names its queue by `project` (the folder name, or `backlog`), `repo`,
-or `cwd`. A `cwd` is tried folder by folder from itself up; a folder whose
+or `cwd`. `project` is tried as the folder name, then as its slug, then as a
+project's `queue_prefix`, then as a repo a project lists, ignoring case past
+the first; a value two projects answer at one step is refused naming both,
+and one nothing answers is refused with, as its first next step, the same
+call naming the project whose name, prefix or repo is closest. A `cwd` is tried folder by folder from itself up; a folder whose
 `.git` file points into `<repo>/.git/worktrees/` also tries `<repo>`. A repo
 two projects list is refused naming both. A write from a `repo` or `cwd` no
 project lists is refused, and its `next_steps` name
