@@ -72,7 +72,11 @@ func TestAHookTracksAWorkerThroughTheCLI(t *testing.T) {
 	if exit, out, _ = run(t, root, "", "queue", "list", "--all", "--limit", "5"); exit != 0 || jsonx.Compact(tk.Get(decode(t, out), "count")) != "0" {
 		t.Fatal(exit, out)
 	}
-	if exit, out, _ = run(t, root, "", "queue", "close", "ex-1", "--resolution", "again"); exit != 1 || !strings.Contains(out, `"next_steps"`) {
+	// A second close of done work answers the resolution it closed with.
+	if exit, out, _ = run(t, root, "", "queue", "close", "ex-1", "--resolution", "again"); exit != 0 || !strings.Contains(out, `"resolution":"example-tracker@def5678"},"no_op":true}`) {
+		t.Fatal(exit, out)
+	}
+	if exit, out, _ = run(t, root, "", "queue", "close", "ex-1", "--status", "dropped", "--resolution", "again"); exit != 1 || !strings.Contains(out, `"next_steps"`) {
 		t.Fatal(exit, out)
 	}
 	if exit, _, errb := run(t, root, "", "queue", "finish", "ex-1"); exit != 2 || !strings.Contains(errb, "invalid choice") {

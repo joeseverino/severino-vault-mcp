@@ -90,6 +90,22 @@ func TestACloseOverSeveralItemsAlreadyClosedWritesNothing(t *testing.T) {
 	if tk.Get(r, "results.0.no_op") != true || tk.Read(t, filepath.Join(root, trackerQueue)) != before {
 		t.Fatal(jsonx.Compact(r))
 	}
+	// Another resolution with the same status is a no-op answering the one
+	// stored; another status is refused, and fails only its own result.
+	add(t, v, "Example Tracker", "next", "Second")
+	before = tk.Read(t, filepath.Join(root, trackerQueue))
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", Items: []core.QueueClose{{ID: "ex-1", Resolution: "example-tracker@abc1234"}}}))
+	if tk.Get(r, "results.0.no_op") != true || tk.Get(r, "results.0.resolution") != "done" || tk.Read(t, filepath.Join(root, trackerQueue)) != before {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = core.Queue(v, core.QueueArgs{Action: "close", Items: []core.QueueClose{
+		{ID: "ex-1", Status: "dropped", Resolution: "not needed"},
+		{ID: "ex-2", Resolution: "example-tracker@def5678"},
+	}})
+	if r.Bool("ok") || tk.Get(r, "results.0.ok") != false || !strings.Contains(tk.Get(r, "results.0.error").(string), "already closed") ||
+		tk.Get(r, "results.1.ok") != true || tk.Get(r, "results.1.no_op") != nil {
+		t.Fatal(jsonx.Compact(r))
+	}
 	for _, a := range []core.QueueArgs{
 		{Action: "close", ID: "ex-1", Items: []core.QueueClose{{ID: "ex-1"}}},
 		{Action: "close", Items: []core.QueueClose{}},

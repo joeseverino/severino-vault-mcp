@@ -275,11 +275,15 @@ func TestCloseMovesTheLineToClosedAndSetCannotReopenIt(t *testing.T) {
 	if strings.Contains(note, "\n\n\n") {
 		t.Fatalf("moving a line left a gap:\n%s", note)
 	}
-	again := core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "something else"})
-	if again.Bool("ok") || !strings.Contains(again.Str("error"), "already closed") {
+	before := tk.Read(t, filepath.Join(root, trackerQueue))
+	// Closed again as closed: the first resolution stands and nothing is written.
+	again := mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "something else"}))
+	if !again.Bool("no_op") || tk.Get(again, "item.resolution") != "example-tracker@abc1234" || tk.Read(t, filepath.Join(root, trackerQueue)) != before {
 		t.Fatal(jsonx.Compact(again))
 	}
-	before := tk.Read(t, filepath.Join(root, trackerQueue))
+	if r := core.Queue(v, core.QueueArgs{Action: "close", ID: done, Status: "dropped", Resolution: "not needed"}); r.Bool("ok") || !strings.Contains(r.Str("error"), "already closed") || !r.Has("next_steps") {
+		t.Fatal(jsonx.Compact(r))
+	}
 	for _, status := range []string{"open", "returned"} {
 		r := core.Queue(v, core.QueueArgs{Action: "set", ID: done, Status: status})
 		if r.Bool("ok") || !strings.Contains(r.Str("error"), "closed") || !r.Has("next_steps") {

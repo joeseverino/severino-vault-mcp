@@ -225,7 +225,12 @@ grammar and its tests; `Parse(Format(item)) == item`.
   or a claim refuses it and names `add` for the work as a new item. `set` with
   `resolution` alone corrects a closed or dropped item's resolution in place;
   with a status, claim, release, agent or kind it is refused, and on an open
-  item `close` is the way to record one.
+  item `close` is the way to record one. A `close` of a done item with the
+  status it already has changes nothing and answers `no_op: true` with the
+  item, its stored resolution standing whatever resolution the call gave;
+  inside `items` that item's result is `{ok, id, project, status,
+  resolution, no_op}`. Another status, or a `partial` landing the item
+  does not record, is refused.
 
 ```
 - [/] Build the store ([[Store Design|notes]]) #queue/delegated #owner/worker  [agent:: a1b2]  [branch:: pass/store]  [commit:: abc1234,def5678]  [id:: ex-4]

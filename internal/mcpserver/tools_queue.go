@@ -216,7 +216,8 @@ set: id (or agent, when it holds one item) and what changes; claim=true
     goes through with a warning naming it.
 close: id (or agent) and resolution; status=dropped for work not done. An
     item with repos closes once each has a repo@sha; partial=true adds some.
-    items closes several in one call, each with its own result.
+    items closes several in one call, each with its own result. A done
+    item closed again with its status answers no_op and its resolution.
 merge: id, the duplicate, and into, the item that stays; into gains
     "(from <id>) <text>", both items' blocked_by and repos, the duplicate's
     links where it has none and the higher priority, and keeps its owner,

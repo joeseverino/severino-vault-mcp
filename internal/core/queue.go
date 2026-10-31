@@ -1412,8 +1412,11 @@ func (s *queueStore) close(a QueueArgs) *jsonx.Obj {
 }
 
 // closeItem closes it with status and resolution, or refuses why it can't:
-// an item with repos lands them, and a done item takes only the resolution
-// it already has (or, a box ticked in Obsidian, its first).
+// an item with repos lands them. A done item asked for the status it has is
+// left as it is, its resolution standing, since a second close of finished
+// work (two sessions landing it, a retried batch) is not a conflict; a
+// partial close of one still needs its landing recorded, and a done item
+// with no resolution (a box ticked in Obsidian) takes the first it is given.
 func closeItem(it *queue.Item, status, resolution string, partial bool, links map[string]string) *jsonx.Obj {
 	id := it.ID
 	if len(it.Repos) > 0 && !queue.Done(it.Status) {
@@ -1425,7 +1428,7 @@ func closeItem(it *queue.Item, status, resolution string, partial bool, links ma
 			qcall("action", "close", "id", id, "resolution", resolution))
 	}
 	if queue.Done(it.Status) && it.Resolution != "" {
-		if it.Status == status && (it.Resolution == resolution || partial && recorded(it.Resolution, resolution)) {
+		if it.Status == status && (!partial || recorded(it.Resolution, resolution)) {
 			return nil
 		}
 		return failNext(fmt.Sprintf("%s is already %s → %s", id, it.Status, it.Resolution),
