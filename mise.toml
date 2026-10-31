@@ -171,6 +171,22 @@ run = '''
 go run ./internal/evals/cmd/evals -misses ${usage_vault:+"-vault=$usage_vault"} ${usage_cases:+"-cases=$usage_cases"} ${usage_backends:+"-backends=$usage_backends"} ${usage_json:+-json}
 '''
 
+[tasks."evals:snapshot"]
+description = "Before a before/after eval on a real vault: copy its markdown and the main checkout's evals/local/cases.json into var/eval-snapshot, and print the --vault and --cases that score that one state from either build"
+usage = '''
+flag "--vault <path>" help="The real vault to copy (default: $SVMC_EVAL_VAULT)"
+'''
+# The live vault gains notes while a comparison runs, so both builds score
+# this copy. The cases file is gitignored and lives only in the main checkout.
+run = '''
+vault="${usage_vault:-${SVMC_EVAL_VAULT:?pass --vault or set SVMC_EVAL_VAULT}}"
+out="{{config_root}}/var/eval-snapshot"
+mkdir -p "$out"
+rsync -a --delete --prune-empty-dirs --include='*/' --include='*.md' --exclude='*' "$vault/" "$out/vault/"
+cp "$(git rev-parse --path-format=absolute --git-common-dir)/../evals/local/cases.json" "$out/cases.json"
+echo "--vault $out/vault --cases $out/cases.json"
+'''
+
 [tasks.install]
 description = "Build severino-vault-mcp into ~/.local/bin and print its --fingerprint"
 # mise points GOBIN at the selected Go's own bin, so `go install` would land
