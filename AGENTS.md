@@ -31,7 +31,9 @@ TOML parser; nothing else.
   `TestOneUnderCheck`; `core.resolveDoc` turns the doc reference every tool
   takes (doc_id, title or vault path) into a doc: `TestOneDocResolver`;
   `pystr.Quoted` writes a list into a message, and no fmt call formats a
-  slice: `TestListsReachTextThroughQuoted`).
+  slice: `TestListsReachTextThroughQuoted`; an enum's "must be one of"
+  wording is spelled only in `schema`, and every other message calls
+  `schema.NotIn` or `Profile.FieldError`: `TestEnumWordingHasOneHome`).
 
 ## Shape
 
