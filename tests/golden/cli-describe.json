@@ -999,7 +999,7 @@
           "name": "--project",
           "positional": false,
           "required": false,
-          "help": "The queue's project folder under 01 Projects, or backlog. move: the queue that takes the item (or --repo or --cwd).",
+          "help": "The queue's project folder under 01 Projects, its queue_prefix (hq for hq-12) or a repo its index.md lists, or backlog. move: the queue that takes the item (or --repo or --cwd).",
           "flags": [
             "--project"
           ],
@@ -1139,7 +1139,7 @@
           "name": "--body",
           "positional": false,
           "required": false,
-          "help": "add, set: the doc_id of the doc holding the item's detail; it must exist ('' removes it on set).",
+          "help": "add, set: the doc_id of the doc holding the item's detail; it must exist ('' removes it on set); never the detail itself: write that with write_doc and pass its doc_id.",
           "flags": [
             "--body"
           ],

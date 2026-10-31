@@ -241,7 +241,7 @@ func init() {
 					"merge folds a duplicate into another item: queue merge example-4 --into example-3. move refiles an item in another queue: queue move example-4 --project example-site.", Choices: core.QueueActions},
 				{Name: "id", Optional: true, Help: "set, close, move: one item's id (merge: the duplicate that closes), <prefix>-<number>, e.g. example-3; one id per call (--items closes several). " +
 					"list: one id or several, comma-separated, read whole from any queue with every status unless --status is given; missing names the ids no queue holds."},
-				{Name: "--project", Help: "The queue's project folder under 01 Projects, or backlog. move: the queue that takes the item (or --repo or --cwd).", TakesValue: true},
+				{Name: "--project", Help: "The queue's project folder under 01 Projects, its queue_prefix (hq for hq-12) or a repo its index.md lists, or backlog. move: the queue that takes the item (or --repo or --cwd).", TakesValue: true},
 				{Name: "--repo", Help: "A repository directory name, resolved through each project's index.md repos.", TakesValue: true},
 				{Name: "--cwd", Help: "A working directory, resolved to its repository and then its project.", TakesValue: true},
 				{Name: "--all", Help: "list: every queue."},
@@ -255,7 +255,7 @@ func init() {
 				{Name: "--branch", Help: "Link: a branch. list: the items with exactly this branch.", TakesValue: true},
 				{Name: "--commit", Help: "Link: commits, comma-separated.", TakesValue: true},
 				{Name: "--slug", Help: "Link: a content slug.", TakesValue: true},
-				{Name: "--body", Help: "add, set: the doc_id of the doc holding the item's detail; it must exist ('' removes it on set).", TakesValue: true},
+				{Name: "--body", Help: "add, set: the doc_id of the doc holding the item's detail; it must exist ('' removes it on set); never the detail itself: write that with write_doc and pass its doc_id.", TakesValue: true},
 				{Name: "--blocked-by", Help: "add, set: item ids that must close first.", TakesValue: true, Multi: true},
 				{Name: "--repos", Help: "add, set: the repos one worker's item spans (comma-separated or several values).", TakesValue: true, Multi: true},
 				{Name: "--transcript", Help: "add, set: the absolute path of the worker transcript holding the item's brief and report ('' removes it on set).", TakesValue: true},
