@@ -425,3 +425,47 @@ func TestARefusedMergeOrMoveChangesNothing(t *testing.T) {
 		})
 	}
 }
+
+// An add whose text is the same work as an open item of its kind answers
+// with that item and writes nothing; a number that differs, another kind, a
+// done item, a negation or an agent the item lacks files a new one.
+func TestAnAddThatNearlyRepeatsAnOpenItemAnswersWithIt(t *testing.T) {
+	root, v := queueVault(t)
+	first := add(t, v, "Example Tracker", "follow-up", "the store's lock in internal/fsx drops a waiting writer's append")
+	before := tk.Read(t, filepath.Join(root, trackerQueue))
+	for _, same := range []string{
+		"The store's lock in internal/fsx drops a waiting writer's append.",
+		"internal/fsx: the store's lock drops a waiting writer's append",
+		"the store's lock in internal/fsx drops a waiting writer's append (relayed)",
+	} {
+		r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "add", Project: "Example Tracker", Kind: "follow-up", Text: new(same)}))
+		if r.Str("id") != first || !r.Bool("no_op") || tk.Read(t, filepath.Join(root, trackerQueue)) != before {
+			t.Fatal(same, jsonx.Compact(r))
+		}
+	}
+	add(t, v, "Example Tracker", "next", "Review the register item on line 90")
+	add(t, v, "Example Tracker", "next", "`mise run check`.")
+	done := add(t, v, "Example Tracker", "next", "Retire the old field")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "example-tracker@abc1234"}))
+	for _, c := range []struct {
+		kind, text string
+		agent      string
+	}{
+		{"next", "Review the register item on line 93", ""},
+		{"next", "`mise run check` (not run).", ""},
+		{"next", "Retire the old field", ""},
+		{"decision", "the store's lock in internal/fsx drops a waiting writer's append", ""},
+		{"follow-up", "the store's lock in internal/fsx drops a waiting writer's append", "w1"},
+	} {
+		r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "add", Project: "Example Tracker", Kind: c.kind, Text: new(c.text), Agent: c.agent}))
+		if r.Bool("no_op") {
+			t.Fatal(c.text, jsonx.Compact(r))
+		}
+	}
+	// The agent's own item answers its near repeat.
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "add", Project: "Example Tracker", Kind: "follow-up", Agent: "w1",
+		Text: new("The store's lock in internal/fsx drops a waiting writer's append.")}))
+	if !r.Bool("no_op") || r.Str("id") == first {
+		t.Fatal(jsonx.Compact(r))
+	}
+}

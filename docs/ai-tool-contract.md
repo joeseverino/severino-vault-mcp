@@ -336,6 +336,14 @@ it as a whole token, so `hq-1` never finds `hq-10`. One item is read by `id`. `d
 - A brief without one files its worker with `queue add --agent <agent id>
   --text <goal>`; when that agent already holds an open item with that text
   in that queue, the call returns it with `no_op: true`.
+- An `add` whose text is the same work as an open or returned item of its
+  kind in that queue returns that item with `no_op: true` and writes
+  nothing. The same work is the texts' words, lowercased (`[A-Za-z0-9]+`
+  runs), differing in at most one in five of the words either uses and in
+  no word holding a digit; case, punctuation and order count for nothing.
+  An `add` with `agent` is answered only by an item that agent holds, so a
+  worker's item always carries its agent. The fields the repeat gave are
+  not written; `set` on the returned id changes them.
 - `queue set <id> --release` empties agent and owner, turns `delegated`
   into `next` and sets `open`; with `--agent`, only if that agent holds the
   item. It takes no `--claim`, `--owner`, `--status` or `--kind`.

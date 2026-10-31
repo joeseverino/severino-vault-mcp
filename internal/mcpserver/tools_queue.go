@@ -206,8 +206,10 @@ list (default): open and returned items; all=true every queue;
     those items whole from any queue, closed too: read one item by
     id, never by contains, which also finds the texts that name it.
     count and counts (by kind and status) cover every match before limit.
-add: kind and text; returns the new id (an agent's open item with the
-    same text answers instead, as no_op); body names its detail doc.
+add: kind and text; returns the new id. An open item of the kind whose
+    text is the same work (the same words but one in five, no number
+    different) answers instead, as no_op; with agent, only that agent's
+    own. body names its detail doc.
 set: id (or agent, when it holds one item) and what changes; claim=true
     with owner takes an item no other owner or agent holds, atomically.
     With an id, agent, kind=delegated (from next or follow-up) and

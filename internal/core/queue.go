@@ -21,6 +21,7 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/queue"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/search"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/sections"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
@@ -1126,13 +1127,9 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 	nextID := s.allocator(p)
 	if f := s.change(p, func(b *queueBody) *jsonx.Obj {
 		existing = false
-		// A relaunched worker files its goal again; the item it already
-		// holds for that goal answers instead of a second one.
-		for i, x := range b.items {
-			if a.Agent != "" && x.parsed.Agent == a.Agent && !queue.Done(x.parsed.Status) && x.parsed.Text == pystr.Strip(*a.Text) {
-				item, existing = b.item(i), true
-				return nil
-			}
+		if i := filed(b, a); i >= 0 {
+			item, existing = b.item(i), true
+			return nil
 		}
 		item = queue.Item{ID: nextID(b), Kind: a.Kind, Status: "open",
 			Text: pystr.Strip(*a.Text), BlockedBy: a.BlockedBy, Agent: a.Agent, Origin: originRepo(a.Origin),
@@ -1167,6 +1164,50 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 		out.Set("no_op", true)
 	}
 	return out
+}
+
+// filed is the index in b of the open item an add repeats, -1 when there is
+// none. A relaunched worker files its goal again, and the item its agent
+// holds with that text answers. Any other add is answered by an open item of
+// its kind whose text is the same work (sameWork), when it is the add's
+// agent's or the add names none: an item with no agent, or another's, is
+// not one a worker can take as its own.
+func filed(b *queueBody, a QueueArgs) int {
+	text := pystr.Strip(*a.Text)
+	for i, x := range b.items {
+		it := x.parsed
+		if queue.Done(it.Status) {
+			continue
+		}
+		mine := a.Agent != "" && it.Agent == a.Agent
+		if mine && it.Text == text || it.Kind == a.Kind && (mine || a.Agent == "") && sameWork(it.Text, text) {
+			return i
+		}
+	}
+	return -1
+}
+
+// sameWork says two item texts name the same work: their words, lowercased,
+// differ in at most one in five of all the words either uses, and in none
+// holding a digit, since a number (a line, a count, an id) is what tells two
+// otherwise alike items apart. Case, punctuation and word order count for
+// nothing. The bound is strict on purpose: answering a new add with an item
+// that is other work loses the work, while a missed duplicate costs a merge.
+func sameWork(a, b string) bool {
+	x, y := search.Tokenize(a), search.Tokenize(b)
+	shared := search.Intersect(x, y)
+	all := len(x) + len(y) - shared
+	if all == 0 || (all-shared)*5 > all {
+		return false
+	}
+	for _, pair := range [][2]search.Set{{x, y}, {y, x}} {
+		for w := range pair[0] {
+			if _, both := pair[1][w]; !both && strings.ContainsAny(w, "0123456789") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // target is the item a set or close names, by id or by agent.
