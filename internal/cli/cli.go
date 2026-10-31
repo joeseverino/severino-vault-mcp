@@ -522,10 +522,32 @@ func runMoveFolder(c *Ctx, p Parsed) int {
 }
 
 func runLogEntries(c *Ctx, p Parsed) int {
-	return c.emit(core.LogEntries(c.labsVault(), p.Str("doc_id"), core.LogArgs{
+	l := core.LogArgs{
 		Action: p.Str("action"), OpenOnly: !p.Bool("include_closed"), Contains: p.Str("contains"), Limit: p.Int("limit"),
-		Match: p.Str("match"), Resolution: p.Str("resolution"), Reopen: p.Bool("reopen"), View: view(p),
-	}), p.Bool("pretty"))
+		Match: p.Str("match"), Line: p.Int("line"), Resolution: p.Str("resolution"), Reopen: p.Bool("reopen"), View: view(p),
+	}
+	if p.Has("items") {
+		raw := []any{}
+		for i, s := range p.List("items") {
+			v, err := jsonx.Decode([]byte(s))
+			if err != nil {
+				return logUsage(c, fmt.Sprintf("argument --items: item %d is not a JSON object: %v", i, err))
+			}
+			raw = append(raw, v)
+		}
+		items, err := core.LogItemsFrom(raw)
+		if err != nil {
+			return logUsage(c, "argument --items: "+err.Error())
+		}
+		l.Items = items
+	}
+	return c.emit(core.LogEntries(c.labsVault(), p.Str("doc_id"), l), p.Bool("pretty"))
+}
+
+// logUsage refuses a log-entries argument the parser could not check.
+func logUsage(c *Ctx, msg string) int {
+	cmd := commands[slices.IndexFunc(commands, func(cmd Command) bool { return cmd.Name == "log-entries" })]
+	return usageError(c, toolName+" "+cmd.Name, commandUsage(cmd), msg)
 }
 
 func runQueue(c *Ctx, p Parsed) int {

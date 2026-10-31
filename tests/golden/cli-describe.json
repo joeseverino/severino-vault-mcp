@@ -867,7 +867,7 @@
     },
     {
       "name": "log-entries",
-      "summary": "List an append-only log note's entries (one top-level bullet each), close one by appending ' → <resolution>' to its line, or annotate a closed one: replace its resolution, or reopen it. The MCP log_entries tool: close needs --match to name exactly one open entry, annotate one closed entry, and both write like a section edit.",
+      "summary": "List an append-only log note's entries (one top-level bullet each), close one by appending ' → <resolution>' to its line, or annotate a closed one: replace its resolution, or reopen it. The MCP log_entries tool: close needs --match to name exactly one open entry (or --line and --match the one a list reported), --items closes several in one write, annotate edits one closed entry, and each writes like a section edit.",
       "args": [
         {
           "name": "action",
@@ -920,17 +920,38 @@
           "name": "--match",
           "positional": false,
           "required": false,
-          "help": "close: text that exactly one open entry contains; annotate: one closed entry.",
+          "help": "close: text that exactly one open entry contains, or with --line, text the entry at that line contains; annotate: the same over closed entries. Text copied from a list's JSON, escaped quotes and backslashes included, still matches.",
           "flags": [
             "--match"
           ],
           "takes_value": true
         },
         {
+          "name": "--line",
+          "positional": false,
+          "required": false,
+          "help": "close, annotate: the line a list reported the entry at, given with --match; a note that shifted since the list is refused.",
+          "flags": [
+            "--line"
+          ],
+          "takes_value": true
+        },
+        {
+          "name": "--items",
+          "positional": false,
+          "required": false,
+          "help": "close: several entries in one write instead of --match, each a JSON object {\"line\": 17, \"match\": \"lesson one\", \"resolution\": \"fixed: abc1234\"} (resolution defaults to --resolution); results holds one entry per item, so a refused one leaves the rest closed.",
+          "flags": [
+            "--items"
+          ],
+          "takes_value": true,
+          "metavar": "JSON"
+        },
+        {
           "name": "--resolution",
           "positional": false,
           "required": false,
-          "help": "close: one line saying how the entry was resolved; annotate: the line that replaces its resolution.",
+          "help": "close: one line saying how the entry was resolved (with --items, the default for each); annotate: the line that replaces its resolution.",
           "flags": [
             "--resolution"
           ],

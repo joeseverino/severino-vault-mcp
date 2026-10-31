@@ -80,6 +80,10 @@ var outputSchemas = map[string]json.RawMessage{
 		"candidates", jsonx.New("type", "array", "items", ty("object")),
 		"relative_path", ty("string"), "action", ty("string"), "line", ty("integer"), "text", ty("string"),
 		"no_op", ty("boolean"), "wrote_bytes", ty("integer"), "next_step", ty("string"),
+		// results answers items: each entry closed, or why it was not.
+		"results", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
+			"ok", ty("boolean"), "line", ty("integer"), "text", ty("string"), "match", ty("string"),
+			"error", ty("string"), "next_steps", textList(), "candidates", jsonx.New("type", "array", "items", ty("object"))))),
 	)),
 	"queue": outSchema(jsonx.New(
 		"id", ty("string"), "project", ty("string"), "doc_id", ty("string"),

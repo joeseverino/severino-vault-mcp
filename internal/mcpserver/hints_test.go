@@ -78,6 +78,8 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "close", "match": "lesson one", "resolution": "x"}},
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "annotate", "match": "lesson one", "resolution": "y"}},
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "annotate", "match": "lesson one", "reopen": true}},
+		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "close", "resolution": "z", "items": []any{
+			map[string]any{"match": "lesson one"}, map[string]any{"match": "lesson", "line": 1}, map[string]any{"match": "lesson"}}}},
 		{"queue", map[string]any{"action": "add", "project": "backlog", "kind": "delegated", "text": "Schema check", "agent": "a1",
 			"links": map[string]any{"branch": "pass/x"}, "blocked_by": []string{"backlog-9"}}},
 		{"queue", map[string]any{"action": "set", "agent": "a1", "status": "returned", "owner": "worker"}},

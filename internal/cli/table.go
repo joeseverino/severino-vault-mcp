@@ -218,15 +218,21 @@ func init() {
 		{Name: "log-entries", Effect: "vault_write",
 			Summary: "List an append-only log note's entries (one top-level bullet each), close one by appending ' → <resolution>' " +
 				"to its line, or annotate a closed one: replace its resolution, or reopen it. The MCP log_entries tool: close needs --match " +
-				"to name exactly one open entry, annotate one closed entry, and both write like a section edit.",
+				"to name exactly one open entry (or --line and --match the one a list reported), --items closes several in one write, annotate edits one closed entry, " +
+				"and each writes like a section edit.",
 			Args: []Arg{
 				{Name: "action", Help: "list, close or annotate.", Choices: core.LogActions},
 				{Name: "doc_id", Help: core.DocRefHelp("The log note")},
 				{Name: "--all", Help: "list: include closed entries.", Dest: "include_closed"},
 				{Name: "--contains", Help: "list: only entries whose text contains this (case-insensitive).", TakesValue: true},
 				{Name: "--limit", Help: "list: most entries to print, in file order (default 0: all).", TakesValue: true, Int: true, Default: "0"},
-				{Name: "--match", Help: "close: text that exactly one open entry contains; annotate: one closed entry.", TakesValue: true},
-				{Name: "--resolution", Help: "close: one line saying how the entry was resolved; annotate: the line that replaces its resolution.", TakesValue: true},
+				{Name: "--match", Help: "close: text that exactly one open entry contains, or with --line, text the entry at that line contains; annotate: the same over closed entries. " +
+					"Text copied from a list's JSON, escaped quotes and backslashes included, still matches.", TakesValue: true},
+				{Name: "--line", Help: "close, annotate: the line a list reported the entry at, given with --match; a note that shifted since the list is refused.", TakesValue: true, Int: true, Default: "0"},
+				{Name: "--items", Help: "close: several entries in one write instead of --match, each a JSON object " +
+					`{"line": 17, "match": "lesson one", "resolution": "fixed: abc1234"} (resolution defaults to --resolution); ` +
+					"results holds one entry per item, so a refused one leaves the rest closed.", TakesValue: true, Multi: true, Metavar: "JSON"},
+				{Name: "--resolution", Help: "close: one line saying how the entry was resolved (with --items, the default for each); annotate: the line that replaces its resolution.", TakesValue: true},
 				{Name: "--reopen", Help: "annotate: remove the entry's resolution, so it is open again."},
 				fieldsArg("Entry fields to print (line, text, closed, resolution); omit for every field."),
 				pretty(prettyHelp),
