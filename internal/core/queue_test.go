@@ -626,15 +626,16 @@ func TestListAllSpansEveryQueueAndMasksFields(t *testing.T) {
 	}
 }
 
-// The default list cuts a long text to its first clause or about 100
-// characters, marked with an ellipsis; asking for text, or the CLI's whole
-// result, gives it as written.
+// The default list gives a text of up to about 300 characters whole and cuts
+// a longer one to its first clause or about 300 characters, marked with an
+// ellipsis; asking for text, or the CLI's whole result, gives it as written.
 func TestTheDefaultListCutsALongTextAndFieldsGiveItWhole(t *testing.T) {
 	_, v := queueVault(t)
-	short := "Ship the store"
-	clause := "Move the store behind one interface for every reader; then retire the old reader, the shim and the flag"
-	words := strings.Repeat("ünïcode word ", 12)
-	for _, s := range []string{short, clause, words} {
+	whole := strings.Repeat("plain word ", 22) + "and more"
+	first := "Move the store behind one interface for every reader, " + strings.TrimSpace(strings.Repeat("the cache and the index ", 3))
+	clause := first + "; " + strings.Repeat("then retire the old reader, the shim and the flag ", 5)
+	words := strings.Repeat("ünïcode word ", 31)
+	for _, s := range []string{whole, clause, words} {
 		add(t, v, "Example Tracker", "next", s)
 	}
 	texts := func(r *jsonx.Obj) []string {
@@ -645,13 +646,13 @@ func TestTheDefaultListCutsALongTextAndFieldsGiveItWhole(t *testing.T) {
 		return out
 	}
 	lean := texts(mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker"})))
-	if lean[0] != short || lean[1] != "Move the store behind one interface for every reader…" {
+	if lean[0] != whole || lean[1] != strings.TrimSpace(first)+"…" {
 		t.Fatalf("%q", lean)
 	}
-	if n := len([]rune(lean[2])); !strings.HasSuffix(lean[2], "…") || !strings.HasPrefix(words, strings.TrimSuffix(lean[2], "…")+" ") || n > 101 || n < 80 {
+	if n := len([]rune(lean[2])); !strings.HasSuffix(lean[2], "…") || !strings.HasPrefix(words, strings.TrimSuffix(lean[2], "…")+" ") || n > 301 || n < 280 {
 		t.Fatalf("%q (%d characters)", lean[2], n)
 	}
-	want := []string{short, clause, strings.TrimSpace(words)}
+	want := []string{whole, strings.TrimSpace(clause), strings.TrimSpace(words)}
 	for _, view := range []core.View{{Fields: []string{"id", "text"}}, {Full: true}} {
 		if got := texts(mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", View: view}))); !slices.Equal(got, want) {
 			t.Fatalf("%+v: %q", view, got)
@@ -659,19 +660,25 @@ func TestTheDefaultListCutsALongTextAndFieldsGiveItWhole(t *testing.T) {
 	}
 }
 
-// contains finds an item by a piece of its id as well as of its text.
+// contains finds an item by a piece of its id as well as of its text, and an
+// id-shaped value names exactly that id, in the id or as a whole token of a
+// text, never a longer id that starts with it.
 func TestContainsMatchesAnItemsIDAsWellAsItsText(t *testing.T) {
 	_, v := queueVault(t)
 	for i := range 12 {
 		add(t, v, "Example Tracker", "next", fmt.Sprintf("Item number %d", i+1))
 	}
-	add(t, v, "example-site", "next", "Mentions ex-1 in its text")
+	add(t, v, "example-site", "next", "Follows ex-1, then ex-10")
+	add(t, v, "example-site", "next", "Names ex-12 and rex-1 and ex-1-2")
 	for _, c := range []struct {
 		contains string
 		want     []string
 	}{
-		{"EX-1", []string{"ex-1", "ex-10", "ex-11", "ex-12", "example-site-1"}},
-		{"12", []string{"ex-12"}},
+		{"EX-1", []string{"ex-1", "example-site-1"}},
+		{"ex-12", []string{"ex-12", "example-site-2"}},
+		{"ex-1-2", []string{"example-site-2"}},
+		{"ex-", []string{"ex-1", "ex-2", "ex-3", "ex-4", "ex-5", "ex-6", "ex-7", "ex-8", "ex-9", "ex-10", "ex-11", "ex-12", "example-site-1", "example-site-2"}},
+		{"12", []string{"ex-12", "example-site-2"}},
 		{"number 7", []string{"ex-7"}},
 	} {
 		r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", All: true, Contains: c.contains, Fields: []string{"id"}}))

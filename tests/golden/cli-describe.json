@@ -1229,7 +1229,7 @@
           "name": "--contains",
           "positional": false,
           "required": false,
-          "help": "list: items whose id or text contains this (case-insensitive), so 163 finds hq-163.",
+          "help": "list: items whose id or text contains this (case-insensitive), so 163 finds hq-163; an id (hq-1) matches that item and texts naming it, never hq-10.",
           "flags": [
             "--contains"
           ],

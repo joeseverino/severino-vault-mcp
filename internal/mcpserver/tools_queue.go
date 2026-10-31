@@ -45,7 +45,8 @@ func (h *handlers) queue() coreTool {
 		"status", optStr("set: open or returned. close: closed (default) or dropped. list: comma-separated statuses or all; default open,returned."),
 		"ready", boolean("list: only open next and follow-up items whose blocked_by are all closed or dropped, by priority "+
 			"(no priority between medium and low) and then the order they are filed in."),
-		"contains", optStr("list: only items whose id or text contains this (case-insensitive): \"163\" finds hq-163, \"hq-16\" hq-160 to hq-169."),
+		"contains", optStr("list: only items whose id or text contains this (case-insensitive): \"163\" finds hq-163; an id (hq-1) matches only "+
+			"that item and texts naming it, never hq-10. Read one item with id instead."),
 		"limit", integer(queueLimit, "list: most items to return; 0 for all; `count` is all that matched and `counts` those by kind and by status."),
 		"claim", boolean("set: take the item for owner (and agent) only if no other owner or agent holds it and it is not done; it becomes open."),
 		"release", boolean("set: hand the item back to the queue: no agent or owner, kind next (from delegated), status open. With id, agent names the holder it must have."),
@@ -60,7 +61,7 @@ func (h *handlers) queue() coreTool {
 			"description", "close: several items in one call instead of id, each with its own resolution and status; "+
 				"each queue is rewritten once, and each item gets its own entry in results, so a refused one leaves the rest closed."),
 		"fields", strList("list: item fields to return. Default: id, kind, status, owner, text, priority (and project, origin "+
-			"on include_origin), with a long text cut to its first clause or about 100 characters and ending in …; "+
+			"on include_origin), with a long text cut to its first clause or about 300 characters and ending in …; "+
 			"name text here, or list by id, for it whole. Also links (or links.pr), blocked_by, body, agent, repos, base, owns, transcript, created, resolution."),
 	), nil)
 	return coreTool{"queue", descQueue, input, func(p *params) (*jsonx.Obj, error) {
@@ -202,7 +203,8 @@ list (default): open and returned items; all=true every queue;
     ready=true the open next and follow-up items whose blockers are all
     done, highest priority first: what comes next; include_origin adds
     the workers this repo sent to other queues; id (comma-separated) reads
-    those items whole from any queue, closed too.
+    those items whole from any queue, closed too: read one item by
+    id, never by contains, which also finds the texts that name it.
     count and counts (by kind and status) cover every match before limit.
 add: kind and text; returns the new id (an agent's open item with the
     same text answers instead, as no_op); body names its detail doc.

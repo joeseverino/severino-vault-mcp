@@ -297,11 +297,13 @@ starts with a dash as `--flag=value`. Items carry `id, project, kind,
 status, owner, text, links`, plus `blocked_by, body, agent, origin, repos,
 base, owns, transcript, created, priority, resolution` when set, with
 `text` whole; `--fields` narrows them. The MCP tool's default `list` carries
-`id, kind, status, owner, text` and `priority` when set instead, a text over 100 characters cut to its first
-`; ` clause or its words up to 100 and ending in `…`; `fields` naming
+`id, kind, status, owner, text` and `priority` when set instead, a text over 300 characters cut to its first
+`; ` clause (when it runs 100 to 300) or its words up to 300 and ending in `…`; `fields` naming
 `text`, or a list by `id`, gives it whole. The positional `id` on `list`
 takes the comma list [Listing](#listing) describes. `--contains` matches a piece of an item's id or
-text, ignoring case (`163` finds `hq-163`). `describe` lists every flag.
+text, ignoring case (`163` finds `hq-163`); a value with the id shape
+(`hq-1`) matches only the item with that id and the items whose text names
+it as a whole token, so `hq-1` never finds `hq-10`. One item is read by `id`. `describe` lists every flag.
 
 - A hook that records an agent type as the owner passes the part after its
   last `:` (`worker` for `plugin:worker`).

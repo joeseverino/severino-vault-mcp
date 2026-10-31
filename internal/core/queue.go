@@ -2030,11 +2030,11 @@ func recorded(resolution, given string) bool {
 }
 
 // gistChars is about how much of an item's text the default list shows.
-const gistChars = 100
+const gistChars = 300
 
 // gist is the text the default list shows: the whole text when it fits in
-// gistChars, else its first clause (up to the first "; ") when that clause is
-// long enough to name the work, else its words up to gistChars. A cut text
+// gistChars, else its first clause (up to the first "; ") when that clause
+// fills at least a third of gistChars, else its words up to gistChars. A cut text
 // ends in "…"; fields with text gives it whole.
 func gist(s string) string {
 	if utf8.RuneCountInString(s) <= gistChars {
@@ -2051,6 +2051,36 @@ func gist(s string) string {
 	}
 	return strings.TrimRight(head, " ,;:") + "…"
 }
+
+// mentions reports whether an item answers a list's contains: a value with
+// the queue's id shape names that id exactly, as the item's id or a whole
+// token of its text, so hq-1 never finds hq-10; any other value is a
+// substring of the id or text. Both ignore case.
+func mentions(it queue.Item, contains string) bool {
+	want := strings.ToLower(contains)
+	if _, _, ok := queue.SplitID(want); !ok {
+		return containsFold(it.Text, contains) || containsFold(it.ID, contains)
+	}
+	if strings.EqualFold(it.ID, want) {
+		return true
+	}
+	text := strings.ToLower(it.Text)
+	for i := 0; ; {
+		j := strings.Index(text[i:], want)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(want)
+		if (start == 0 || !idByte(text[start-1])) && (end == len(text) || !idByte(text[end])) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+// idByte reports whether b can stand in an id, so an id-shaped match it
+// touches on either side is part of a longer id.
+func idByte(b byte) bool { return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' }
 
 // linksMatch reports whether an item carries each wanted link exactly; a
 // wanted "" matches an item without that link.
@@ -2119,7 +2149,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			!linksMatch(it.Links, a.Links),
 			a.Owner != nil && it.Owner != owner(*a.Owner),
 			a.Priority != nil && it.Priority != pystr.Strip(*a.Priority),
-			a.Contains != "" && !containsFold(it.Text, a.Contains) && !containsFold(it.ID, a.Contains):
+			a.Contains != "" && !mentions(it, a.Contains):
 			return false
 		}
 		return !a.Ready || it.Status == "open" && (it.Kind == "next" || it.Kind == "follow-up") &&

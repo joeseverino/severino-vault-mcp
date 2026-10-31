@@ -144,18 +144,19 @@ queue note; name it with `cwd` (your working directory), `repo` or `project`.
   `set` (`""` removes it). A question you put to the user is an explicit
   `kind="decision"` add, closed with their answer as the resolution.
 - `queue(action="list", cwd=...)` shows open and returned items, each
-  text cut to its first clause or about 100 characters and ending in `…`
+  text cut to its first clause or about 300 characters and ending in `…`
   (`fields=["id", "text"]` gives it whole);
   `ready=true` the unblocked next work, highest priority first (none sits
   between medium and low), so its first item is what comes next;
   `priority=...` the items at one level; `kind="decision"` the open questions,
   `all=true` every project's queue, `links={"branch": ...}` the items on
   exactly that branch, in whichever queue holds them, `contains=...` the
-  items whose id or text holds it (`"163"` finds `hq-163`).
+  items whose id or text holds it (`"163"` finds `hq-163`; an id, `"hq-1"`,
+  finds that item and the texts naming it, never `hq-10`).
   `id="hq-479,hq-480"` reads those items whole from whichever queue holds
   them, closed ones too, in that order, with no queue named; an id no queue
-  holds comes back in `missing`. Read an item this way, never the Queue.md
-  note. Every list has `count` and `counts` (by kind and by status) over
+  holds comes back in `missing`. Read an item this way, never by `contains`
+  or the Queue.md note. Every list has `count` and `counts` (by kind and by status) over
   all that matched, so `limit=1` answers how many are open, of which kind.
 - `queue(action="set", id=..., claim=true, owner=...)` takes an item only if
   no other owner or agent holds it and it is not done (a done item is
