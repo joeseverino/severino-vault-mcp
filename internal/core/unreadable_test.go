@@ -1,9 +1,11 @@
 package core_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/core"
@@ -106,5 +108,46 @@ func TestAMissingIndexedFolderIsNotAFailure(t *testing.T) {
 	}
 	if res := find(tk.Vault(root), "runbook"); res.Failed() {
 		t.Fatal(jsonx.Compact(res))
+	}
+}
+
+// The macOS privacy block fails a read with "operation not permitted"; its
+// one fix is a grant to the app the server runs under, named when the
+// environment says which.
+func TestAPrivacyBlockedVaultNamesTheGrantAndTheApp(t *testing.T) {
+	root := tk.FakeVault(t)
+	v := tk.Vault(root)
+	denied := filepath.Join(root, "03 Runbooks")
+	blocked := &fs.PathError{Op: "open", Path: denied, Err: syscall.EPERM}
+	t.Cleanup(core.OnMacOS(true))
+
+	t.Setenv("__CFBundleIdentifier", "com.example.terminal")
+	r := core.UnreadableFor(v.Name, v.Loader, blocked)
+	steps, _ := tk.Get(r, "next_steps").([]string)
+	if !r.Failed() || len(steps) != 1 || !strings.Contains(steps[0], "com.example.terminal") ||
+		!strings.Contains(steps[0], denied) || !strings.Contains(steps[0], "Privacy & Security") {
+		t.Fatalf("want the one grant naming the app and the folder: %s", jsonx.Compact(r))
+	}
+
+	t.Setenv("__CFBundleIdentifier", "")
+	r = core.UnreadableFor(v.Name, v.Loader, blocked)
+	if steps, _ := tk.Get(r, "next_steps").([]string); len(steps) != 1 || !strings.Contains(steps[0], "the app this server runs under") {
+		t.Fatalf("an unnamed app still gets the one grant: %s", jsonx.Compact(r))
+	}
+
+	for name, err := range map[string]error{
+		"permission denied": &fs.PathError{Op: "open", Path: denied, Err: syscall.EACCES},
+		"missing":           &fs.PathError{Op: "open", Path: denied, Err: syscall.ENOENT},
+	} {
+		r := core.UnreadableFor(v.Name, v.Loader, err)
+		if steps, _ := tk.Get(r, "next_steps").([]string); len(steps) != 3 || strings.Contains(jsonx.Compact(r), "Privacy & Security") {
+			t.Errorf("%s keeps its generic steps: %s", name, jsonx.Compact(r))
+		}
+	}
+
+	t.Cleanup(core.OnMacOS(false))
+	r = core.UnreadableFor(v.Name, v.Loader, blocked)
+	if strings.Contains(jsonx.Compact(r), "Privacy & Security") {
+		t.Fatalf("off macOS, EPERM is no privacy block: %s", jsonx.Compact(r))
 	}
 }

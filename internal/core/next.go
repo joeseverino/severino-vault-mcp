@@ -1,12 +1,17 @@
 package core
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/fsx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
@@ -40,10 +45,39 @@ func unreadable(name string, l *vault.Loader, err error) *jsonx.Obj {
 	if err == nil {
 		return nil
 	}
-	return failNext("vault "+strconv.Quote(name)+" is unreadable, so no doc can be said to exist or not: "+err.Error(),
+	msg := "vault " + strconv.Quote(name) + " is unreadable, so no doc can be said to exist or not: " + err.Error()
+	if privacyBlocked(err) {
+		folder := l.Config.VaultPath
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			folder = pe.Path
+		}
+		return failNext(msg, "grant "+launchingApp()+" access to "+folder+
+			" in System Settings > Privacy & Security (Files and Folders, or Full Disk Access), then reopen that app and retry the same call;"+
+			" the answer is not a missing doc")
+	}
+	return failNext(msg,
 		"check that the vault path in the config ("+l.Config.VaultPath+") exists and is a directory",
 		"check that this process may read it (on macOS, the app running the server needs access to the folder)",
 		"retry the same call once the vault is readable; the answer is not a missing doc")
+}
+
+// onMacOS is whether "operation not permitted" on a read is the macOS
+// privacy block (TCC), which file modes and ownership cannot cause: those
+// fail with "permission denied".
+var onMacOS = runtime.GOOS == "darwin"
+
+// privacyBlocked reports whether err is the macOS privacy block, whose one
+// fix is a grant to the app the process runs under.
+func privacyBlocked(err error) bool { return onMacOS && errors.Is(err, syscall.EPERM) }
+
+// launchingApp names the app macOS holds responsible for this process: the
+// bundle id Launch Services sets in the environment of an app it opens,
+// which every process that app starts inherits.
+func launchingApp() string {
+	if id := pystr.Strip(os.Getenv("__CFBundleIdentifier")); id != "" {
+		return "the app with bundle id " + id + ", which this server runs under,"
+	}
+	return "the app this server runs under (the terminal, editor or desktop app that started it)"
 }
 
 // Unreadable is the package-level Unreadable for v.
