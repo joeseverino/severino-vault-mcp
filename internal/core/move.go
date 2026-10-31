@@ -240,10 +240,3 @@ func newProblems(v *Vault, d *vault.Doc, from, to string) []string {
 	}
 	return out
 }
-
-func orNone(v any) any {
-	if v == nil {
-		return ""
-	}
-	return v
-}

@@ -42,9 +42,6 @@ func queueVault(t *testing.T) (string, *core.Vault) {
 	return root, tk.Vault(root)
 }
 
-//go:fix inline
-func text(s string) *string { return new(s) }
-
 func add(t *testing.T, v *core.Vault, project, kind, what string, extra ...func(*core.QueueArgs)) string {
 	t.Helper()
 	a := core.QueueArgs{Action: "add", Project: project, Kind: kind, Text: new(what)}
