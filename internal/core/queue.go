@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/clock"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/frontmatter"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/fsx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/gate"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
@@ -242,11 +243,16 @@ func (s *queueStore) cached(p queueProject) queueDoc {
 	if d, ok := s.docs[p.name]; ok {
 		return d
 	}
-	d, err := s.read(p)
+	return s.cache(s.read(p))
+}
+
+// cache keeps a queue as read for the rest of the call: one that fails to
+// read is one with no items.
+func (s *queueStore) cache(d queueDoc, err error) queueDoc {
 	if err != nil {
 		d.exists = false
 	}
-	s.docs[p.name] = d
+	s.docs[d.p.name] = d
 	return d
 }
 
@@ -291,7 +297,16 @@ func (s *queueStore) holders(id string) (ordered, hits []queueProject, item queu
 		return cmpBool(a.prefix != prefix, b.prefix != prefix)
 	})
 	for _, p := range ordered {
-		d := s.cached(p)
+		d, ok := s.docs[p.name]
+		if !ok {
+			note, err := s.root.ReadNote(p.rel())
+			// A body without the id's text holds no item with that id, so it
+			// is left unparsed, and uncached for a later read to parse.
+			if err == nil && !strings.Contains(note.Text[note.Offset:], id) {
+				continue
+			}
+			d = s.cache(s.doc(p, note, err))
+		}
 		if !d.readable() {
 			continue
 		}
@@ -703,8 +718,13 @@ type queueDoc struct {
 }
 
 func (s *queueStore) read(p queueProject) (queueDoc, error) {
-	d := queueDoc{p: p, body: parseBody("", s.links)}
 	note, err := s.root.ReadNote(p.rel())
+	return s.doc(p, note, err)
+}
+
+// doc is p's queue from its note as read, or the read's error.
+func (s *queueStore) doc(p queueProject, note frontmatter.Note, err error) (queueDoc, error) {
+	d := queueDoc{p: p, body: parseBody("", s.links)}
 	if os.IsNotExist(err) {
 		return d, nil
 	}

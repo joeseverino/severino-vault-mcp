@@ -716,6 +716,11 @@ func TestQueueRefusesARestrictedQueue(t *testing.T) {
 	if len(ids(r)) != 0 || jsonx.Compact(tk.Get(r, "skipped_restricted")) != `["queue-example-tracker"]` {
 		t.Fatal(jsonx.Compact(r))
 	}
+	// By id, the item a restricted queue holds is missing, and the queue named.
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: "ex-1"}))
+	if len(ids(r)) != 0 || jsonx.Compact(tk.Get(r, "missing")) != `["ex-1"]` || jsonx.Compact(tk.Get(r, "skipped_restricted")) != `["queue-example-tracker"]` {
+		t.Fatal(jsonx.Compact(r))
+	}
 }
 
 // An item's body names the doc holding its detail, written as a link to it;
@@ -859,6 +864,19 @@ func TestCountsTallyEveryMatchBeforeLimit(t *testing.T) {
 	}
 	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Kind: "decision"}))
 	if jsonx.Compact(tk.Get(r, "counts")) != `{"kind":{"decision":1},"status":{"open":1}}` {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// An id two queues hold, however each line spaces its field, is refused by
+// id naming both projects, never answered from the first.
+func TestAnIDTwoQueuesHoldIsRefusedNamingBoth(t *testing.T) {
+	root, v := queueVault(t)
+	id := add(t, v, "Example Tracker", "next", "Filed here")
+	tk.Doc(t, filepath.Join(root, "01 Projects/example-site/Queue.md"), "doc_id: queue-example-site\ntitle: Q\ndoc_type: queue\nsystem: x\nstatus: active",
+		"## Open\n\n- [ ] Typed by hand #queue/next  [id::"+id+"]\n\n## Closed\n")
+	r := core.Queue(v, core.QueueArgs{Action: "list", ID: id})
+	if r.Bool("ok") || !strings.Contains(r.Str("error"), "Example Tracker") || !strings.Contains(r.Str("error"), "example-site") {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
