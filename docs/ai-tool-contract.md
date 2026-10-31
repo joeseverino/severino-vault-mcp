@@ -168,7 +168,7 @@ format) and Dataview read the note as it is. `internal/queue` holds the
 grammar and its tests; `Parse(Format(item)) == item`.
 
 ```
-- [<mark>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: <agent>]  [origin:: <repo>]  [repos:: <repo>,<repo>]  [pr:: ...]  [branch:: ...]  [commit:: ...]  [slug:: ...]  [base:: <branch>]  [owns:: <path>,<path>]  [transcript:: <absolute path>]  [resolution:: ...]  [id:: <id>]  [dependsOn:: <id>,<id>]  [created:: <YYYY-MM-DD>]
+- [<mark>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: <agent>]  [origin:: <repo>]  [repos:: <repo>,<repo>]  [pr:: ...]  [branch:: ...]  [commit:: ...]  [slug:: ...]  [base:: <branch>]  [owns:: <path>,<path>]  [transcript:: <absolute path>]  [resolution:: ...]  [id:: <id>]  [dependsOn:: <id>,<id>]  [created:: <YYYY-MM-DD>]  [priority:: <level>]
 ```
 
 | Status | Mark | Tasks type |
@@ -195,11 +195,14 @@ grammar and its tests; `Parse(Format(item)) == item`.
   (only `]` and `\` take a backslash); a done item carries one once `close`
   records it, and an open item only as the `repo@sha` landings of its
   `repos`.
-- `id`, `dependsOn` (the tool's `blocked_by`) and `created` are Tasks' own
-  fields, last because Tasks reads fields from the end of the line. `add`
-  writes `created` as the day it was filed; a typed `➕ YYYY-MM-DD` reads as
-  it. A dependency stops blocking once it is closed or dropped, for Tasks'
-  `is blocked` and for `ready` alike.
+- `id`, `dependsOn` (the tool's `blocked_by`), `created` and `priority` are
+  Tasks' own fields, last because Tasks reads fields from the end of the
+  line. `add` writes `created` as the day it was filed; a typed
+  `➕ YYYY-MM-DD` reads as it. A dependency stops blocking once it is closed
+  or dropped, for Tasks' `is blocked` and for `ready` alike.
+- `<level>` is one of Tasks' priorities: `highest`, `high`, `medium`, `low`
+  or `lowest`. Tasks' emoji signifiers (`🔺`, `⏫`, `🔼`, `🔽`, `⏬`) read as
+  the field and are written back as `[priority:: <level>]`.
 - A field the queue does not own (Tasks' `[completion:: …]` or `✅ …` on a
   box ticked in Obsidian, say) is kept as written. A ticked item is closed
   without a resolution until `close` records one and files it under
@@ -211,7 +214,7 @@ grammar and its tests; `Parse(Format(item)) == item`.
 
 ```
 - [/] Build the store ([[Store Design|notes]]) #queue/delegated #owner/worker  [agent:: a1b2]  [branch:: pass/store]  [commit:: abc1234,def5678]  [id:: ex-4]
-- [ ] Read map[string] keys \(see \[note:: x]) after \#queue/next lands #queue/next  [id:: ex-5]  [dependsOn:: ex-4]
+- [ ] Read map[string] keys \(see \[note:: x]) after \#queue/next lands #queue/next  [id:: ex-5]  [dependsOn:: ex-4]  [created:: 2026-10-22]  [priority:: high]
 - [x] Ship on Friday? #queue/decision #owner/main  [resolution:: yes]  [id:: ex-2]
 ```
 

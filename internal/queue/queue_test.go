@@ -34,6 +34,8 @@ func TestEveryItemRoundTripsThroughItsLine(t *testing.T) {
 			Extra: []string{"[due:: 2026-11-01]"}},
 		{ID: "b-19", Kind: "next", Status: "closed", Text: "Filed and ticked", Created: "2026-10-01", Resolution: "done",
 			Extra: []string{"[completion:: 2026-10-22]"}},
+		{ID: "b-20", Kind: "next", Status: "open", Text: "Ranked", Created: "2026-10-31", Priority: "high", Extra: []string{"[due:: 2026-11-01]"}},
+		{ID: "b-21", Kind: "next", Status: "closed", Text: "ends like a priority 🔼", Priority: "lowest", Resolution: "done"},
 	}
 	for _, it := range items {
 		if err := it.Validate(); err != nil {
@@ -65,6 +67,11 @@ func TestTextEscapesOnlyWhatAParserWouldRead(t *testing.T) {
 		"a ✅ mark":                 "a ✅ mark",
 		`a \ backslash`:            `a \\ backslash`,
 		"note:: a leading field":   `note\:: a leading field`,
+		"ends ⏫":                   `ends \⏫`,
+		"🔺":                        `\🔺`,
+		"ends 🔽\uFE0F":             "ends \\🔽\uFE0F",
+		"⏬ mid text":               "⏬ mid text",
+		"x🔼":                       "x🔼",
 	} {
 		if got := Escape(text); got != want {
 			t.Errorf("Escape(%q) = %q, want %q", text, got, want)
@@ -155,6 +162,79 @@ func TestTheCreatedDateIsTasksOwnField(t *testing.T) {
 	}
 	if _, ok := Parse("- [ ] Twice #queue/next  [id:: hq-6]  [created:: 2026-10-22]  ➕ 2026-10-21"); ok {
 		t.Error("a line with two created dates parsed")
+	}
+}
+
+// The priority is the Tasks plugin's own field, written after created where
+// Tasks reads it; a Tasks priority emoji, with or without its variation
+// selector, reads as the field and is written back as one.
+func TestAPriorityIsTasksOwnField(t *testing.T) {
+	it := Item{ID: "hq-4", Kind: "next", Status: "open", Text: "Ranked", BlockedBy: []string{"hq-1"}, Created: "2026-10-31", Priority: "high"}
+	field := "- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31]  [priority:: high]"
+	if got := Format(it); got != field {
+		t.Fatal(got)
+	}
+	for _, line := range []string{
+		field,
+		"- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31] ⏫",
+		"- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31] ⏫\uFE0F",
+		"- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1] ⏫ ➕ 2026-10-31",
+		"- [ ] Ranked #queue/next  [priority:: high]  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31]",
+	} {
+		got, ok := Parse(line)
+		if !ok || !reflect.DeepEqual(got, it) {
+			t.Errorf("%q parsed as %+v (%v)", line, got, ok)
+		}
+		if ok && Format(got) != field {
+			t.Errorf("%q rewrites as %s", line, Format(got))
+		}
+	}
+	for emoji, want := range map[string]string{"🔺": "highest", "⏫": "high", "🔼": "medium", "🔽": "low", "⏬": "lowest"} {
+		// A closed line keeps parsing, so doctor still skips it.
+		if got, ok := Parse("- [x] Done #queue/next  [id:: hq-5] " + emoji); !ok || got.Priority != want || got.Status != "closed" {
+			t.Errorf("%s parsed as %+v (%v)", emoji, got, ok)
+		}
+	}
+	for _, line := range []string{
+		"- [ ] Twice #queue/next  [id:: hq-6]  [priority:: high] 🔼",
+		"- [ ] Unknown #queue/next  [id:: hq-6]  [priority:: urgent]",
+		"- [ ] Cased #queue/next  [id:: hq-6]  [priority:: High]",
+	} {
+		if got, ok := Parse(line); ok {
+			t.Errorf("%q parsed as %+v", line, got)
+		}
+	}
+	for _, bad := range []Item{
+		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Priority: "urgent"},
+		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"[priority:: high]"}},
+		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"🔼"}},
+	} {
+		if bad.Validate() == nil {
+			t.Errorf("%+v validated", bad)
+		}
+	}
+}
+
+// A priority emoji the Tasks plugin or a person adds at the end of a line
+// keeps the line an item, so the note stays writable.
+func TestATrailingPriorityEmojiKeepsTheLineAnItem(t *testing.T) {
+	for _, line := range []string{
+		"- [ ] Ranked #queue/next  [id:: hq-7]  [created:: 2026-10-31] 🔼",
+		"- [x] Done #queue/next  [id:: hq-7] ⏬",
+	} {
+		if it, ok := Parse(line); !ok || it.ID != "hq-7" {
+			t.Errorf("%q parsed as %+v (%v)", line, it, ok)
+		}
+	}
+}
+
+// An item with no priority sorts between medium and low, as Tasks sorts it.
+func TestRankPlacesNoPriorityBetweenMediumAndLow(t *testing.T) {
+	order := []string{"highest", "high", "medium", "", "low", "lowest"}
+	for i := 1; i < len(order); i++ {
+		if Rank(order[i-1]) >= Rank(order[i]) {
+			t.Errorf("%q ranks %d, not before %q at %d", order[i-1], Rank(order[i-1]), order[i], Rank(order[i]))
+		}
 	}
 }
 
@@ -301,7 +381,8 @@ func TestIDsSplitAtTheLastDash(t *testing.T) {
 
 func FuzzTextRoundTrips(f *testing.F) {
 	for _, s := range []string{"a", `\`, "→", "{x}", "a · b", `\→`, "[k:: v]", "(k:: v)", "x ✅ 2026-10-22", `a\]`, "f(x) (y)", "[a] (b)", "k:: v", "[x (y) k:: v]", "x ✅2026-10-22", "merged (#213)", "landed (b668469b)", "a [k:: v", "a [k:: v] b",
-		"#queue/next", "a #owner/x", "#Queue", "([[n|notes]])", "a ([[n|notes]])", "#queue/next  [id:: x-1]"} {
+		"#queue/next", "a #owner/x", "#Queue", "([[n|notes]])", "a ([[n|notes]])", "#queue/next  [id:: x-1]",
+		"a 🔼", "🔺", "a ⏬\uFE0F", "[priority:: high]", "a ⏫ ➕ 2026-10-22"} {
 		f.Add(s, s)
 	}
 	f.Fuzz(func(t *testing.T, text, resolution string) {
