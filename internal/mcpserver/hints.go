@@ -49,12 +49,14 @@ var toolMeta = map[string]mcp.Meta{
 // every result shares, then the tool's own keys. Every key is optional, since
 // a failure is {"ok": false, "error": ...} in the same object; the record
 // fields come from the same declarations the field masks check against.
+// warning is in the envelope because the server sets it on any tool's answer
+// once its binary has been replaced.
 var outputSchemas = map[string]json.RawMessage{
 	"find": outSchema(jsonx.New(
 		"mode", ty("string"), "filters", ty("object"),
 		"fallback", ty("string"), "match_count", ty("integer"), "words", textList(), "ranking", ty("string"),
 		"exact_match", jsonx.New("type", "object", "properties", jsonx.New("doc_id", ty("string"), "matched", ty("string"))),
-		"recommended", ty("object"), "hits", records(core.HitFields), "warning", ty("string"),
+		"recommended", ty("object"), "hits", records(core.HitFields),
 		"truncated", jsonx.New("type", "object", "properties", jsonx.New(
 			"budget_chars", ty("integer"), "snippets_trimmed", ty("boolean"), "hits_dropped", ty("integer"))),
 	)),
@@ -66,7 +68,7 @@ var outputSchemas = map[string]json.RawMessage{
 		"truncated", ty("boolean"), "lead", ty("string"),
 		"section_error", ty("string"), "candidates", textList(), "available_sections", jsonx.New("type", "array", "items", ty("object")),
 		"ambiguous", ty("boolean"), "paths", textList(),
-		"alias_hint", ty("string"), "warning", ty("string"),
+		"alias_hint", ty("string"),
 	))),
 	"log_entries": outSchema(jsonx.New(
 		"vault", ty("string"), "doc_id", ty("string"),
@@ -77,7 +79,7 @@ var outputSchemas = map[string]json.RawMessage{
 	)),
 	"queue": outSchema(jsonx.New(
 		"id", ty("string"), "project", ty("string"), "doc_id", ty("string"),
-		"relative_path", ty("string"), "exists", ty("boolean"), "created_queue", ty("boolean"), "fallback", ty("string"), "warning", ty("string"),
+		"relative_path", ty("string"), "exists", ty("boolean"), "created_queue", ty("boolean"), "fallback", ty("string"),
 		// item is one of items; the reference keeps the item shape out of tools/list twice.
 		"item", jsonx.New("$ref", "#/properties/items/items"), "no_op", ty("boolean"),
 		"owner", ty("string"), "count", ty("integer"), "items", records(core.QueueItemFields),
@@ -143,6 +145,6 @@ func fieldProps(fs []core.Field) *jsonx.Obj {
 }
 
 func outSchema(props *jsonx.Obj) json.RawMessage {
-	envelope := jsonx.New("ok", ty("boolean"), "error", ty("string"), "next_steps", textList()).Merge(props)
+	envelope := jsonx.New("ok", ty("boolean"), "error", ty("string"), "next_steps", textList(), "warning", ty("string")).Merge(props)
 	return json.RawMessage(jsonx.Compact(jsonx.New("type", "object", "properties", envelope)))
 }
