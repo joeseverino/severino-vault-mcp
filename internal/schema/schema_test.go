@@ -10,7 +10,7 @@ import (
 
 // The labs contract's fingerprint. HQ commits the contract, so a change to it
 // is deliberate: update this with the regenerated tests/golden/schema.json.
-const labsFingerprint = "051bb175158c21f5742eb6695e62807ef072647784c7ee644e90bca954678e83"
+const labsFingerprint = "604a0d58b80bcd611842f0edae691dcf60777f878b8b9219deed9c16a0902a55"
 
 func TestAsDictIsSortedAndStable(t *testing.T) {
 	d := Labs.AsDict()

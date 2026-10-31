@@ -84,7 +84,7 @@ func TestTheFirstAddCreatesAQueueThatValidates(t *testing.T) {
 	// The note carries only what a queue note needs, and no H1: its file
 	// name and breadcrumb name it.
 	n := frontmatter.NewNote(note)
-	if got := n.FM.Keys(); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"doc_id", "doc_type", "last_reviewed", "status", "system", "title"}) {
+	if got := n.FM.Keys(); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"doc_id", "doc_type", "last_id", "last_reviewed", "status", "system", "title"}) {
 		t.Fatalf("queue note fields %v", got)
 	}
 	if !strings.HasPrefix(note[n.Offset:], "## Open\n") && !strings.HasPrefix(note[n.Offset:], "\n## Open\n") {

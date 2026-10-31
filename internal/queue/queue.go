@@ -142,8 +142,12 @@ type Item struct {
 	Extra                         []string
 }
 
+// IDPattern is an item id, prefix-n, unanchored: the prefix is group 1 and n
+// group 2.
+const IDPattern = `([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9]+)`
+
 var (
-	idRe     = regexp.MustCompile(`^([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9]+)$`)
+	idRe     = regexp.MustCompile(`^` + IDPattern + `$`)
 	prefixRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	tokenRe  = regexp.MustCompile(`^[^\s\[\]()\\]+$`)
 	keyRe    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)

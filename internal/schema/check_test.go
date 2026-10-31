@@ -49,6 +49,34 @@ func TestCheckHoldsEachDeclaredFieldToItsRuleAndScope(t *testing.T) {
 	}
 }
 
+// A queue note's last_id is a whole item id, and no other doc_type carries
+// one; the contract says which tool writes it.
+func TestAQueueNoteCarriesItsLastIssuedID(t *testing.T) {
+	queueNote := func(lastID string) *jsonx.Obj {
+		return jsonx.New("doc_id", "queue-example", "title", "Q", "doc_type", QueueDocType, "system", "x",
+			"status", "active", QueueLastIDField, lastID)
+	}
+	rel := "01 Projects/Example/Queue.md"
+	for _, id := range []string{"ex-12", "example-site-3"} {
+		if e := Labs.Check(queueNote(id), rel); len(e) != 0 {
+			t.Fatal(id, e)
+		}
+	}
+	for _, bad := range []string{"12", "ex", "EX-1", "ex-1x"} {
+		if e := Labs.Check(queueNote(bad), rel); !has(e, "an item id") {
+			t.Errorf("last_id %q: %v", bad, e)
+		}
+	}
+	runbook := jsonx.New("doc_id", "rb-x", "title", "X", "doc_type", "runbook", "system", "x",
+		"environment", "other", "status", "active", "sensitivity", "internal", QueueLastIDField, "ex-1")
+	if e := Labs.Check(runbook, at); !has(e, QueueLastIDField+" only applies to doc_type") {
+		t.Fatal(e)
+	}
+	if f, _ := Labs.Field(QueueLastIDField); f.Contract().Str("written_by") != "queue" {
+		t.Fatal(jsonx.Compact(f.Contract()))
+	}
+}
+
 // A report carries a kind, no other doc_type does, and reports live in
 // Reports folders, which hold nothing else; the archive keeps a doc where
 // it was archived from.

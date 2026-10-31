@@ -35,7 +35,8 @@ func propKeys(tool map[string]any) []string {
 
 // The frontmatter tools' arguments are the vaults' declared fields and
 // nothing else: a field cannot be declared without becoming settable, or
-// settable without being declared.
+// settable without being declared, unless a tool keeps it (WrittenBy), which
+// gives no argument.
 func TestFrontmatterToolArgumentsAreTheProfilesFields(t *testing.T) {
 	reg, _ := labsAndEdu(t)
 	got := tools(t, connect(t, reg))
@@ -43,6 +44,7 @@ func TestFrontmatterToolArgumentsAreTheProfilesFields(t *testing.T) {
 	create := []string{"body", "doc_id", "heading", "include_restricted", "mode", "new_text", "old_text", "relative_path", "vault"}
 	for _, f := range schema.Union(schema.Labs, schema.Education) {
 		switch {
+		case f.WrittenBy != "":
 		case f.IsList():
 			set = append(set, f.Name, "add_"+f.Name, "remove_"+f.Name)
 			create = append(create, f.Name)
@@ -66,8 +68,9 @@ func TestFrontmatterToolArgumentsAreTheProfilesFields(t *testing.T) {
 	}
 }
 
-// Every field each vault's profile declares is set through set_frontmatter,
-// on a doc of a type that may carry it, and the docs then validate.
+// Every field each vault's profile declares, but one a tool keeps, is set
+// through set_frontmatter, on a doc of a type that may carry it, and the
+// docs then validate.
 func TestEveryDeclaredFieldIsSettableThroughTheServer(t *testing.T) {
 	reg, _ := labsAndEdu(t)
 	s := connect(t, reg)
@@ -81,6 +84,9 @@ func TestEveryDeclaredFieldIsSettableThroughTheServer(t *testing.T) {
 		tk.RefTargets(t, v.Config.VaultPath, "03 Runbooks", c.profile)
 		docs := []string{full}
 		for _, f := range c.profile.Settable() {
+			if f.WrittenBy != "" {
+				continue
+			}
 			rel, full := c.rel, full
 			if carrier := tk.Carrier(t, v.Config.VaultPath, "04 Reference", c.profile, f); carrier != "" {
 				rel, full = carrier, filepath.Join(v.Config.VaultPath, carrier)

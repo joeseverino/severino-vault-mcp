@@ -154,6 +154,8 @@ func (c Changes) undeclared(p *schema.Profile) string {
 		_, isValue := c.Values[name]
 		_, isList := c.Lists[name]
 		switch {
+		case f.WrittenBy != "":
+			return writtenBy(f)
 		case isValue && f.IsList():
 			return fmt.Sprintf("%s is a list; replace, add to or remove from it", name)
 		case isList && !f.IsList():
@@ -162,7 +164,17 @@ func (c Changes) undeclared(p *schema.Profile) string {
 			return fmt.Sprintf("%s cannot be touched; give it a value", name)
 		}
 	}
+	for _, name := range c.Unset {
+		if f, ok := p.Field(name); ok && f.WrittenBy != "" {
+			return writtenBy(f)
+		}
+	}
 	return ""
+}
+
+// writtenBy refuses a change to a field a tool keeps.
+func writtenBy(f schema.Field) string {
+	return fmt.Sprintf("%s is written by the %s tool; no frontmatter write sets or unsets it", f.Name, f.WrittenBy)
 }
 
 // Arg operations: what one argument does to its field.
@@ -184,10 +196,14 @@ type Arg struct {
 
 // Args are the arguments fields give a writer, in field order. A list's
 // whole-list key is replace plus its name ("" on MCP, "set_" on the CLI);
-// create leaves out what only an update does (add, remove, touch).
+// create leaves out what only an update does (add, remove, touch). A field a
+// tool keeps (WrittenBy) gives no argument.
 func Args(fields []schema.Field, replace string, create bool) []Arg {
 	var out []Arg
 	for _, f := range fields {
+		if f.WrittenBy != "" {
+			continue
+		}
 		if !f.IsList() {
 			out = append(out, Arg{f.Name, OpSet, f})
 			if f.Touch && !create {

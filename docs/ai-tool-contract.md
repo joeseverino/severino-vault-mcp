@@ -125,7 +125,15 @@ the backlog, with `fallback` its path and `warning` the sentence to show.
 
 Ids are `<prefix>-<n>`, issued under the note's lock as one more than the
 largest `n` written as an id field (`[id:: …]`, `(id:: …)` or `🆔 …`) in any
-queue note, read from the text, so no id is issued twice. `set` and `close`
+queue note, read from the text, or recorded in any queue note's `last_id`,
+so no id is issued twice. `last_id` is the whole largest id the note's own
+prefix has reached (`last_id: ex-12`), raised in the same locked write as
+any change whose body passes it, so an id whose line a person deletes is
+still never issued again. A `last_id` under another prefix (one the project
+used before its `queue_prefix` changed) counts only for the queue that uses
+that prefix now, and the note's next write replaces it with its own. A note
+without `last_id` reads as before and gains it on its next write. Only the
+queue tool writes it: `set_frontmatter` neither sets nor unsets it. `set` and `close`
 name an item by `id`, or by `agent` when that agent holds one open item;
 an agent holding several is refused with their ids. They take one id per call: an id
 that is not `<prefix>-<n>` (several joined by spaces, say) is refused with the
@@ -367,7 +375,12 @@ writes no default for a field the set leaves out. The labs profile's
 
 A field may name the doc_types that carry it (`doc_types` in its contract):
 the labs `kind` (`audit`, `review`, `research`, `pass`, `session_log`,
-`evaluation`) is a report's alone.
+`evaluation`) is a report's alone, and `last_id` a queue note's.
+
+A field may name the tool that keeps it (`written_by` in its contract):
+`set_frontmatter` and `write_doc` take no argument for it and refuse to set
+or unset it, and `validate` still checks it. The labs `last_id` is the
+queue tool's ([Projects, repos and ids](#projects-repos-and-ids)).
 
 A doc_type may name the folder its docs live in (`doc_type_folders` in
 `schema --contract`): a live doc of the type sits under a folder of that

@@ -19,6 +19,7 @@ import (
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/queue"
 )
 
 // Field kinds.
@@ -66,6 +67,9 @@ type Field struct {
 	// DocRef: the value, or each list item, is the doc_id of another doc in
 	// the vault. It takes the profile's doc_id prefixes unless it names its own.
 	DocRef bool
+	// WrittenBy names the tool that keeps the field; set_frontmatter neither
+	// sets nor unsets it, and validate still checks it.
+	WrittenBy string
 	// Example and Help describe the field to a caller.
 	Example, Help string
 }
@@ -248,7 +252,7 @@ func (f Field) Contract() *jsonx.Obj {
 			o.Set(b.key, true)
 		}
 	}
-	for _, s := range [][2]string{{"example", f.Example}, {"help", f.Help}} {
+	for _, s := range [][2]string{{"written_by", f.WrittenBy}, {"example", f.Example}, {"help", f.Help}} {
 		if s[1] != "" {
 			o.Set(s[0], s[1])
 		}
@@ -870,6 +874,9 @@ var Labs = &Profile{
 			Help: "The doc_id of the doc that replaces this one; the older report of a series carries it with status: deprecated."},
 		{Name: ReportKindField, Kind: KindEnum, Choices: ReportKinds, DocTypes: []string{ReportDocType}, Example: "audit",
 			Help: "What run a report records."},
+		{Name: QueueLastIDField, Kind: KindString, Pattern: queue.IDPattern, Shape: "an item id, <prefix>-<n>",
+			DocTypes: []string{QueueDocType}, WrittenBy: "queue", Example: "hq-12",
+			Help: "The largest item id the project's queue has issued, so an id whose line is gone is never issued again."},
 	},
 	DocumentSchemas: map[string]DocumentSchema{
 		// A project's work queue note (the queue tool's Queue.md): its folder
@@ -890,10 +897,12 @@ var Labs = &Profile{
 }
 
 // QueueDocType and QueueDocIDPrefix mark a work queue note in the labs
-// profile.
+// profile. QueueLastIDField is the queue note's record of the largest id it
+// issued, the whole id, so a changed queue_prefix starts its count afresh.
 const (
 	QueueDocType     = "queue"
 	QueueDocIDPrefix = "queue-"
+	QueueLastIDField = "last_id"
 )
 
 // ReportDocType marks a report in the labs profile: a dated record of one
@@ -955,7 +964,7 @@ func strs(v any) ([]string, bool) {
 func fieldFromContract(where string, ro *jsonx.Obj) (Field, error) {
 	field := Field{Kind: ro.Str("kind"), Required: ro.Bool("required"), Pattern: ro.Str("pattern"), Shape: ro.Str("shape"),
 		Scope: ro.Str("scope"), Unique: ro.Bool("unique"), Immutable: ro.Bool("immutable"), Touch: ro.Bool("touch"),
-		DocRef: ro.Bool("doc_ref"), Example: ro.Str("example"), Help: ro.Str("help")}
+		DocRef: ro.Bool("doc_ref"), WrittenBy: ro.Str("written_by"), Example: ro.Str("example"), Help: ro.Str("help")}
 	if field.Kind == "" {
 		field.Kind = KindString
 	}

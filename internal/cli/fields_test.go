@@ -11,8 +11,9 @@ import (
 	tk "github.com/joeseverino/severino-vault-mcp/v3/internal/testkit"
 )
 
-// Every field the labs profile declares is set through update-frontmatter,
-// on a doc of a type that may carry it, and the docs then validate.
+// Every field the labs profile declares, but one a tool keeps, is set
+// through update-frontmatter, on a doc of a type that may carry it, and the
+// docs then validate.
 func TestEveryDeclaredFieldIsSettableThroughTheCLI(t *testing.T) {
 	root := tk.FakeVault(t)
 	rel := "01 Projects/Example/index.md"
@@ -20,6 +21,9 @@ func TestEveryDeclaredFieldIsSettableThroughTheCLI(t *testing.T) {
 	tk.RefTargets(t, root, "03 Runbooks", schema.Labs)
 	docs := []string{rel}
 	for _, f := range schema.Labs.Settable() {
+		if f.WrittenBy != "" {
+			continue
+		}
 		target := rel
 		if c := tk.Carrier(t, root, "04 Reference", schema.Labs, f); c != "" {
 			target = c

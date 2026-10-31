@@ -343,10 +343,11 @@ func cmpBool(a, b bool) int {
 // allocator is the one way an item filed in p's queue gets its id, for add
 // and move alike. It reads every other queue note now, and the func it
 // returns takes p's own body as read under p's lock; the id is one past the
-// largest n among the ids prefix-n any of them writes. Ids are read from the
-// text, so a line that does not parse, or a restricted note, still counts: a
-// new id never repeats one another queue issued under the same prefix before
-// a queue_prefix changed.
+// largest n among the ids prefix-n any of them writes or records in its
+// last_id. Ids are read from the text, so a line that does not parse, or a
+// restricted note, still counts: a new id never repeats one another queue
+// issued under the same prefix before a queue_prefix changed. last_id keeps
+// the count when a line is deleted by hand.
 func (s *queueStore) allocator(p queueProject) func(b *queueBody) string {
 	floor := 0
 	for _, q := range s.projects {
@@ -354,12 +355,23 @@ func (s *queueStore) allocator(p queueProject) func(b *queueBody) string {
 			continue
 		}
 		if d := s.cached(q); d.exists {
-			floor = max(floor, queue.Top(d.body.String(), p.prefix))
+			floor = max(floor, queue.Top(d.body.String(), p.prefix), issuedUnder(d.lastID, p.prefix))
 		}
 	}
 	return func(b *queueBody) string {
-		return fmt.Sprintf("%s-%d", p.prefix, max(floor, queue.Top(b.String(), p.prefix))+1)
+		return queueID(p.prefix, max(floor, b.issued, queue.Top(b.String(), p.prefix))+1)
 	}
+}
+
+func queueID(prefix string, n int) string { return fmt.Sprintf("%s-%d", prefix, n) }
+
+// issuedUnder is the n of a last_id value prefix-n, 0 when it records
+// another prefix or none.
+func issuedUnder(lastID, prefix string) int {
+	if pre, n, ok := queue.SplitID(lastID); ok && pre == prefix {
+		return n
+	}
+	return 0
 }
 
 // resolve is the queue a caller names by project, repo or cwd. fallback is
@@ -481,6 +493,9 @@ type queueBody struct {
 	items    []bodyItem
 	unparsed []int // line indexes that start "- [" and do not parse
 	links    *noteLinks
+	// issued is the n the note's last_id records under its project's
+	// prefix, set by change.
+	issued int
 }
 
 type bodyItem struct {
@@ -670,6 +685,7 @@ type queueDoc struct {
 	exists     bool
 	restricted bool
 	body       *queueBody
+	lastID     string // the note's last_id as written
 }
 
 func (s *queueStore) read(p queueProject) (queueDoc, error) {
@@ -682,6 +698,7 @@ func (s *queueStore) read(p queueProject) (queueDoc, error) {
 		return d, err
 	}
 	d.exists = true
+	d.lastID = note.FM.Text(schema.QueueLastIDField)
 	if note.FM != nil {
 		sens, _ := note.FM.Get("sensitivity")
 		d.restricted = !gate.Releasable(gate.Parse(pystr.Str(sens)))
@@ -708,13 +725,16 @@ func (s *queueStore) readWritable(p queueProject) (queueDoc, *jsonx.Obj) {
 }
 
 // change rewrites p's queue under its lock. edit gets the body as it is on
-// disk at that moment and may run more than once; it returns a failure, or
-// nil once it has changed the body. A note this binary does not fully read
-// is refused before edit runs, a body that would carry an id twice is
-// refused after.
+// disk at that moment, with the note's last_id read into it, and may run
+// more than once; it returns a failure, or nil once it has changed the body.
+// A note this binary does not fully read is refused before edit runs, a
+// body that would carry an id twice is refused after. A changed body whose
+// largest id under p's prefix passes last_id raises last_id to it in the
+// same write.
 func (s *queueStore) change(p queueProject, edit func(b *queueBody) *jsonx.Obj) *jsonx.Obj {
-	out := write.EditNoteUnindexed(s.v.Loader, p.rel(), s.v.Profile, func(_ *jsonx.Obj, body, _ string) (string, []write.HeadField, *jsonx.Obj) {
+	out := write.EditNoteUnindexed(s.v.Loader, p.rel(), s.v.Profile, func(fm *jsonx.Obj, body, _ string) (string, []write.HeadField, *jsonx.Obj) {
 		b := parseBody(body, s.links)
+		b.issued = issuedUnder(fm.Text(schema.QueueLastIDField), p.prefix)
 		if f := b.writable(p.rel()); f != nil {
 			return "", nil, f
 		}
@@ -724,7 +744,12 @@ func (s *queueStore) change(p queueProject, edit func(b *queueBody) *jsonx.Obj) 
 		if id := b.duplicateID(); id != "" {
 			return "", nil, duplicateFailure(p.rel(), id)
 		}
-		return b.String(), nil, nil
+		text := b.String()
+		var head []write.HeadField
+		if top := queue.Top(text, p.prefix); text != body && top > b.issued {
+			head = append(head, write.HeadField{Key: schema.QueueLastIDField, Value: queueID(p.prefix, top)})
+		}
+		return text, head, nil
 	})
 	if !out.Failed() {
 		return nil
