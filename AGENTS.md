@@ -39,7 +39,7 @@ TOML parser; nothing else.
 cmd/severino-vault-mcp   main: cli.Main
 sources.go               embeds the Go sources --fingerprint hashes
 internal/cli             command table -> parsing, --help, describe; one runner per subcommand
-internal/mcpserver       the server: core tools, resources, provider passthrough
+internal/mcpserver       the server: core tools, provider passthrough
 internal/vaults          composes vaults: labs, edu (config present), providers
 internal/provider        connects a provider: profile resource, tools, instructions
 internal/core            the 8 shared tools, transport-free (the MCP adapter and tests both call these)
