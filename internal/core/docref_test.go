@@ -128,3 +128,21 @@ func TestALiveDocWinsANameAnArchivedOneShares(t *testing.T) {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+// A hand-back report's file name holds spaces and an em dash; read_doc
+// finds it by its vault path, with or without .md, as every doc tool does.
+func TestReadDocTakesAReportsVaultPathWithSpacesAndADash(t *testing.T) {
+	v, root := refVault(t)
+	rel := "01 Projects/example/Reports/Hand-backs/a1b2 — Build the store.md"
+	tk.Write(t, filepath.Join(root, filepath.FromSlash(rel)), "---\ndoc_id: report-handback-a1b2\ntitle: a1b2 — Build the store\ndoc_type: report\nkind: pass\nsystem: Example\n"+
+		"environment: other\nstatus: active\nsensitivity: internal\nlast_reviewed: 2025-01-01\n---\n\n# a1b2 — Build the store\n\n## Brief\n\nBuild it.\n")
+	for _, ref := range []string{rel, strings.TrimSuffix(rel, ".md"), "/" + rel} {
+		r := core.ReadDoc(v, ref, core.ReadArgs{})
+		if r.Failed() || !r.Bool("found") || r.Str("doc_id") != "report-handback-a1b2" {
+			t.Fatalf("read_doc(%q): %s", ref, jsonx.Compact(r))
+		}
+		if tk.Get(r, "resolved_from_alias.source") != "path" {
+			t.Fatalf("read_doc(%q) resolved by something other than its path: %s", ref, jsonx.Compact(r))
+		}
+	}
+}
