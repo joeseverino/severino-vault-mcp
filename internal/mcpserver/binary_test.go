@@ -84,7 +84,7 @@ func serveFront(t *testing.T, reg *vaults.Registry, opts *mcp.ClientSessionOptio
 	bin := watchBinary()
 	f := newFront(serverIn, serverOut, bin, io.Discard)
 	f.takeOver = func(h handoff) error { return bin.takeOver(h, reg.Close) }
-	ss, err := newServer(reg, io.Discard, bin).Connect(ctx, f.transport(), nil)
+	ss, err := newServer(reg, serverLog(t), bin).Connect(ctx, f.transport(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestAResumedSessionKeepsTheListenStream(t *testing.T) {
 		Listens: []json.RawMessage{json.RawMessage(`{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{` + meta + `,"notifications":{"toolsListChanged":true,"resourcesListChanged":true}}}`)},
 		Next:    "{",
 	})
-	ss, err := newServer(reg, io.Discard, nil).Connect(context.Background(), f.transport(), &mcp.ServerSessionOptions{State: &f.state})
+	ss, err := newServer(reg, serverLog(t), nil).Connect(context.Background(), f.transport(), &mcp.ServerSessionOptions{State: &f.state})
 	if err != nil {
 		t.Fatal(err)
 	}

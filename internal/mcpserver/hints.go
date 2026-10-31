@@ -114,6 +114,43 @@ var outputSchemas = map[string]json.RawMessage{
 	"move_folder": outSchema(moveProps()),
 }
 
+// declaredKeys are the top-level keys each core tool's output schema declares.
+var declaredKeys = func() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for name, raw := range outputSchemas {
+		var s struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			panic(err)
+		}
+		out[name] = map[string]bool{}
+		for k := range s.Properties {
+			out[name][k] = true
+		}
+	}
+	return out
+}()
+
+// undeclaredLine starts the log line naming the keys a result carries that
+// its tool's output schema leaves out. The schemas stay open on the wire: a
+// client validates structuredContent against them and refuses the whole
+// answer over one missed key, so the server names the key on its log and the
+// tests fail on that line.
+const undeclaredLine = "severino-vault-mcp: result keys missing from the output schema of "
+
+// undeclared lists the top-level keys of a tool's result that its output
+// schema does not declare.
+func undeclared(tool string, o *jsonx.Obj) []string {
+	var keys []string
+	for _, k := range o.Keys() {
+		if !declaredKeys[tool][k] {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
 // writeProps are what a set_frontmatter or write_doc write reports.
 func writeProps() *jsonx.Obj {
 	return jsonx.New("no_op", ty("boolean"), "doc_id", ty("string"), "relative_path", ty("string"),

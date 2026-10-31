@@ -38,7 +38,10 @@ func TestCoreToolsCarryHonestAnnotations(t *testing.T) {
 }
 
 // Clients validate structuredContent against outputSchema, so every result a
-// core tool returns, failures included, must fit the schema it declares.
+// core tool returns, failures included, must fit the schema it declares. Here
+// each schema is closed at every depth, so a nested key the schema leaves out
+// fails too; the top-level keys of every call any test makes are checked on
+// the server's way out (serverLog).
 func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 	reg, root := labsOnly(t)
 	tk.MultisectionDoc(t, root)
@@ -98,6 +101,9 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 	resolved := map[string]*jsonschema.Resolved{}
 	for _, name := range coreTools {
 		raw, _ := json.Marshal(all[name].OutputSchema)
+		var tree any
+		_ = json.Unmarshal(raw, &tree)
+		raw, _ = json.Marshal(closed(tree))
 		var schema jsonschema.Schema
 		if err := json.Unmarshal(raw, &schema); err != nil || schema.Type != "object" {
 			t.Fatalf("%s outputSchema: %s", name, raw)
@@ -117,6 +123,25 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 			t.Errorf("%s %v: %v\n%s", c.tool, c.args, err, res.Content[0].(*mcp.TextContent).Text)
 		}
 	}
+}
+
+// closed is a schema with every object that lists its properties held to
+// them, at every depth.
+func closed(node any) any {
+	switch n := node.(type) {
+	case map[string]any:
+		for k, v := range n {
+			n[k] = closed(v)
+		}
+		if _, ok := n["properties"]; ok {
+			n["additionalProperties"] = false
+		}
+	case []any:
+		for i, v := range n {
+			n[i] = closed(v)
+		}
+	}
+	return node
 }
 
 // Claude Code reads two _meta keys on a tools/list entry: anthropic/alwaysLoad

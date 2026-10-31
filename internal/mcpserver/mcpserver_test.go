@@ -62,7 +62,7 @@ func runFakeProvider(name string) {
 func connect(t *testing.T, reg *vaults.Registry) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
-	server := New(reg, io.Discard)
+	server := New(reg, serverLog(t))
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := server.Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
@@ -74,6 +74,24 @@ func connect(t *testing.T, reg *vaults.Registry) *mcp.ClientSession {
 	t.Cleanup(func() { session.Close() })
 	return session
 }
+
+// serverLog is the log of a server a test builds: it fails the test on a
+// result key the tool's output schema leaves out, which every core tool's
+// answer is checked for on its way out, and drops the rest.
+func serverLog(t *testing.T) io.Writer {
+	return writerFunc(func(p []byte) (int, error) {
+		for line := range strings.Lines(string(p)) {
+			if rest, ok := strings.CutPrefix(line, undeclaredLine); ok {
+				t.Errorf("undeclared result keys of %s", rest)
+			}
+		}
+		return len(p), nil
+	})
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func tools(t *testing.T, s *mcp.ClientSession) map[string]*mcp.Tool {
 	out := map[string]*mcp.Tool{}

@@ -112,7 +112,7 @@ func newServer(reg *vaults.Registry, log io.Writer, bin *binaryWatch) *mcp.Serve
 					go v.Loader.Index(false)
 				}
 			}})
-	h := &handlers{reg: reg, bin: bin}
+	h := &handlers{reg: reg, bin: bin, log: log}
 	taken := h.registerCore(s)
 	for _, p := range reg.Providers {
 		for _, tool := range p.Tools {
@@ -164,6 +164,7 @@ type coreTool struct {
 type handlers struct {
 	reg *vaults.Registry
 	bin *binaryWatch
+	log io.Writer
 }
 
 // fields are the frontmatter fields every vault's profile declares.
@@ -204,6 +205,9 @@ func (h *handlers) add(s *mcp.Server, t coreTool) {
 		}
 		if w := h.bin.takeWarning(); w != "" {
 			o.Set("warning", w)
+		}
+		if keys := undeclared(t.name, o); len(keys) > 0 {
+			fmt.Fprintf(h.log, "%s%s: %s\n", undeclaredLine, t.name, pystr.Quoted(keys))
 		}
 		return result(o), nil
 	})
