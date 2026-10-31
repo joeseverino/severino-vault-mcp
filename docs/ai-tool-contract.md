@@ -249,9 +249,47 @@ reads such a note and counts the lines it skipped in `unparsed_lines`.
 - Several workers for one piece of work: one item each in its own repo's
   queue, and a parent in the sending queue whose `blocked_by` names them.
 
+### Merging and moving
+
+`merge` folds a duplicate into the item that stays, by `id` (the duplicate)
+and `into`, wherever each is filed. `into` keeps its owner, agent, kind,
+body and every other field, and gains:
+
+- the duplicate's text appended as `(from <id>) <text>`;
+- the union of both items' `blocked_by` (less the two items themselves)
+  and `repos`;
+- each of the duplicate's links whose key it has none of;
+- the higher of the two priorities, ranked as `ready` ranks them.
+
+The duplicate closes with resolution `merged into <into>`.
+
+`move` refiles the item `id` names in the queue `project`, `repo` or `cwd`
+names, with every field, under that queue's next id, issued as `add` issues
+one (a move into a project without a queue note creates it, with
+`created_queue`). The old item closes with resolution `moved to <new id>`.
+
+Both rewrite every `dependsOn` that names the old id, in every queue the
+tool reads, to the item that now carries the work, so closing the old item
+unblocks nothing early; `dependents` lists the items rewritten, and
+`skipped_restricted` the queues it could not read. The result carries the
+item as written under `item`, and the old item as it closed under `merged`
+or `moved` (`{id, project, status, resolution}`).
+
+A refused call changes nothing: an id no queue holds, a done item, an item
+merged into itself, a move into the queue that holds it, a field change
+given with either (that is `set`'s, in a call of its own), or a note one of
+the edits would refuse. Across notes the edits run one note at a time,
+each under that note's lock: first the note that gains the work, then each
+other note holding a dependent, then the old item's note, which closes it.
+A failure part way leaves the work in both places, never in neither; its
+envelope names `failed_step` and lists `written`, and its first next step
+is the same call, which finishes the rest: a merge does not append the
+same text twice, and a move finds the copy it already filed. The same call
+after a whole merge or move answers with `no_op`.
+
 ### CLI for hooks
 
-`severino-vault-mcp queue <list|add|set|close> [id] [flags]` runs the MCP
+`severino-vault-mcp queue <list|add|set|close|merge|move> [id] [flags]` runs the MCP
 tool's function against the labs vault and prints one line of compact JSON
 (`--pretty` indents it). It exits 0 when `ok` is true, 1 on a refused call
 (see [Failures](#failures)), 2 on a usage error (stderr). Pass a value that
@@ -292,6 +330,9 @@ text, ignoring case (`163` finds `hq-163`). `describe` lists every flag.
   or `warning` as for one close), or a failure envelope with its `id`. The
   call's `ok` is true only when every item closed; otherwise it is a failure
   naming the refused ids, and the items that could close are closed.
+- `queue merge <id> --into <id>` and `queue move <id> --project <project>`
+  (or `--repo`, `--cwd`) are the actions [Merging and moving](#merging-and-moving)
+  describes.
 
 ## Frontmatter fields
 

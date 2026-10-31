@@ -252,3 +252,31 @@ func TestQueueListReadsItemsByIDThroughTheCLI(t *testing.T) {
 		t.Fatal(exit, out)
 	}
 }
+
+// A triage folds a duplicate with one merge and refiles an item with one
+// move, each exiting 0, and a refused one exits 1 with next_steps.
+func TestQueueMergeAndMoveThroughTheCLI(t *testing.T) {
+	root := tk.Dir(t)
+	for _, p := range []struct{ dir, prefix string }{{"Example Tracker", "ex"}, {"Example Site", "site"}} {
+		tk.Doc(t, filepath.Join(root, "01 Projects", p.dir, "index.md"),
+			"doc_id: project-"+p.prefix+"\ntitle: "+p.dir+"\ndoc_type: architecture_note\nsystem: Example\n"+
+				"environment: other\nstatus: active\nsensitivity: internal\nqueue_prefix: "+p.prefix, "# "+p.dir+"\n")
+	}
+	for _, text := range []string{"Keep", "Duplicate", "Belongs elsewhere"} {
+		if exit, out, _ := run(t, root, "", "queue", "add", "--project", "Example Tracker", "--kind", "next", "--text", text); exit != 0 {
+			t.Fatal(exit, out)
+		}
+	}
+	exit, out, _ := run(t, root, "", "queue", "merge", "ex-2", "--into", "ex-1")
+	if r := decode(t, out); exit != 0 || r.Str("id") != "ex-1" || tk.Get(r, "item.text") != "Keep (from ex-2) Duplicate" ||
+		tk.Get(r, "merged.resolution") != "merged into ex-1" {
+		t.Fatal(exit, out)
+	}
+	exit, out, _ = run(t, root, "", "queue", "move", "ex-3", "--project", "Example Site")
+	if r := decode(t, out); exit != 0 || r.Str("id") != "site-1" || tk.Get(r, "moved.resolution") != "moved to site-1" {
+		t.Fatal(exit, out)
+	}
+	if exit, out, _ = run(t, root, "", "queue", "merge", "ex-1", "--into", "ex-1"); exit != 1 || !strings.Contains(out, `"next_steps"`) {
+		t.Fatal(exit, out)
+	}
+}

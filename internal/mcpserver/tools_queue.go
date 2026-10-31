@@ -19,13 +19,13 @@ func (h *handlers) queue() coreTool {
 		linkProps.Set(k, jsonx.New("type", []string{"string", "null"}))
 	}
 	input := object(jsonx.New(
-		"action", enum(core.QueueActions, core.QueueActions[0], "list, add, set or close."),
+		"action", enum(core.QueueActions, core.QueueActions[0], "list, add, set, close, merge or move."),
 		"vault", h.vaultProp("Which vault."),
-		"project", optStr("The queue's project folder under 01 Projects, or backlog."),
+		"project", optStr("The queue's project folder under 01 Projects, or backlog. move: the queue that takes the item (or repo or cwd)."),
 		"repo", optStr("A repository directory name, resolved through index.md repos."),
 		"cwd", optStr("A working directory, resolved to its repository's project."),
 		"all", boolean("list: every queue."),
-		"id", optStr("set, close: the item's id, e.g. example-3. list: one id or several, comma-separated, read whole "+
+		"id", optStr("set, close, move: the item's id, e.g. example-3. merge: the duplicate that closes. list: one id or several, comma-separated, read whole "+
 			"from any queue with every status unless status is given; missing names the ids no queue holds."),
 		"body", optStr("add, set: the doc_id of the doc holding the item's detail; it must exist (\"\" removes it on set)."),
 		"agent", optStr("add: the worker's agent id. list: only that agent's items. set, close: the item by agent instead of id; set with id writes the agent onto that item."),
@@ -50,6 +50,7 @@ func (h *handlers) queue() coreTool {
 		"claim", boolean("set: take the item for owner (and agent) only if no other owner or agent holds it and it is not done; it becomes open."),
 		"release", boolean("set: hand the item back to the queue: no agent or owner, kind next (from delegated), status open. With id, agent names the holder it must have."),
 		"resolution", optStr("close: one line: repo@sha (comma-separated for repos), a PR, a doc id, or why it was dropped."),
+		"into", optStr("merge: the id of the item that stays and takes the duplicate's text, blocked_by, repos, missing links and higher priority."),
 		"partial", boolean("close: record these repo@sha landings, closing once every repo has one."),
 		"items", jsonx.New("type", []string{"array", "null"}, "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"id", str("The item's id."),
@@ -85,6 +86,7 @@ func queueArgs(p *params) core.QueueArgs {
 		Status:        p.str("status"),
 		Contains:      p.str("contains"),
 		Resolution:    p.str("resolution"),
+		Into:          p.str("into"),
 		Text:          p.opt("text"),
 		Owner:         p.opt("owner"),
 		Body:          p.opt("body"),
@@ -212,7 +214,18 @@ set: id (or agent, when it holds one item) and what changes; claim=true
     goes through with a warning naming it.
 close: id (or agent) and resolution; status=dropped for work not done. An
     item with repos closes once each has a repo@sha; partial=true adds some.
-    items closes several in one call, each with its own result.`
+    items closes several in one call, each with its own result.
+merge: id, the duplicate, and into, the item that stays; into gains
+    "(from <id>) <text>", both items' blocked_by and repos, the duplicate's
+    links where it has none and the higher priority, and keeps its owner,
+    agent, kind and body. The duplicate closes "merged into <into>".
+move: id and the project (or repo or cwd) whose queue takes the item; it
+    is refiled there with every field under that queue's next id, and the
+    old item closes "moved to <new id>".
+    Both point every blocked_by naming the old id, in any queue, at the
+    item that carries the work. The note that gains the work is written
+    first, so a failure part way leaves a duplicate, never a lost item,
+    and names failed_step; the same call again finishes it.`
 
 // linkArgStep moves a link key given at the top level of a queue call into
 // links, the form the tool takes it in. It reports whether name was one.

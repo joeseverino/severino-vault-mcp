@@ -116,9 +116,15 @@ docs/                    architecture, safety model, tool contract, testing and 
 - The work queue (`queue` tool and CLI, `docs/ai-tool-contract.md#work-queue`):
   the item line grammar in `internal/queue`, the `queue_prefix` and `repos`
   keys of a project's `index.md`, the CLI's flags and compact JSON, and the
-  order of a `ready` list (by priority, then as filed) are read by editor
-  and agent hooks and by HQ. Changing any of them is a
-  contract change for those callers; keep `Parse(Format(item)) == item`.
+  order of a `ready` list (by priority, then as filed), and the
+  resolutions a merge and a move close the old item with (`merged into
+  <id>`, `moved to <id>`) are read by editor and agent hooks and by HQ.
+  Changing any of them is a contract change for those callers; keep
+  `Parse(Format(item)) == item`. Every new item's id comes from
+  `queueStore.allocator`, and a write across queue notes goes one note at
+  a time through `queueStore.change`, the note that gains the work first
+  and the old item's close last, so a failure between them leaves a
+  duplicate, never a lost item.
 
 ## Safety
 

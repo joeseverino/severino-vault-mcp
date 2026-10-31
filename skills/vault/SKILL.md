@@ -173,6 +173,17 @@ queue note; name it with `cwd` (your working directory), `repo` or `project`.
   in one call, each defaulting to the call's `resolution` and `status`; read
   each entry of `results`, since a refused item leaves the others closed.
   `action="set", id=..., resolution=...` corrects a closed item's resolution.
+- `queue(action="merge", id=<duplicate>, into=<the item that stays>)` folds
+  a duplicate in one call: `into` gains its text as `(from <id>) <text>`,
+  both items' `blocked_by` and `repos`, its links where `into` has none and
+  the higher priority, and keeps its own owner, agent, kind and body; the
+  duplicate closes `merged into <into>`.
+  `queue(action="move", id=..., project=...)` refiles an item in another
+  project's queue with every field under that queue's next id; the old item
+  closes `moved to <new id>`. Both point every `blocked_by` naming the old
+  id, in any queue, at the item that carries the work (`dependents` lists
+  them). A result with `failed_step` wrote part of the work, never losing
+  it: fix what its error names and make the same call again to finish.
 - A repo no project maps is refused on `add`; make the `set_frontmatter`
   call its `next_steps` name (`add_repos`) and retry. Only work no project
   owns goes to `project="backlog"`.

@@ -33,7 +33,7 @@ import (
 // refuses a note holding an item line it cannot parse (queueBody.writable).
 
 // QueueActions are the queue tool's actions; the first is the default.
-var QueueActions = []string{"list", "add", "set", "close"}
+var QueueActions = []string{"list", "add", "set", "close", "merge", "move"}
 
 // Queue note layout.
 const (
@@ -83,6 +83,8 @@ type QueueArgs struct {
 	Limit              int
 	Claim, Release     bool
 	Resolution         string
+	// Into is the item a merge folds ID into.
+	Into string
 	// Items closes several items at once; nil is a close of one by ID or Agent.
 	Items []QueueClose
 	View
@@ -129,6 +131,10 @@ func Queue(v *Vault, a QueueArgs) *jsonx.Obj {
 		return s.set(a)
 	case "close":
 		return s.close(a)
+	case "merge":
+		return s.merge(a)
+	case "move":
+		return s.move(a)
 	}
 	return failNext(fmt.Sprintf("unknown action %q; one of %s", a.Action, strings.Join(QueueActions, ", ")),
 		qcall("action", "list", "all", true))
@@ -716,9 +722,7 @@ func (s *queueStore) change(p queueProject, edit func(b *queueBody) *jsonx.Obj) 
 			return "", nil, f
 		}
 		if id := b.duplicateID(); id != "" {
-			return "", nil, failNext(fmt.Sprintf("%s would carry id %q on more than one item line; an id never repeats, so nothing was written", p.rel(), id),
-				"give one of those lines a new id by hand in the note, then retry; "+
-					qcall("action", "list", "all", true, "status", "all", "fields", []string{"id", "project", "text"})+" shows the ids in use")
+			return "", nil, duplicateFailure(p.rel(), id)
 		}
 		return b.String(), nil, nil
 	})
@@ -738,6 +742,14 @@ func (s *queueStore) change(p queueProject, edit func(b *queueBody) *jsonx.Obj) 
 		}
 		return []string{qcall("action", "list", "project", p.name, "status", "all") + " to see the queue as it is now, then retry"}
 	})
+}
+
+// duplicateFailure refuses a write to rel whose body carries id on more
+// than one item line.
+func duplicateFailure(rel, id string) *jsonx.Obj {
+	return failNext(fmt.Sprintf("%s would carry id %q on more than one item line; an id never repeats, so nothing was written", rel, id),
+		"give one of those lines a new id by hand in the note, then retry; "+
+			qcall("action", "list", "all", true, "status", "all", "fields", []string{"id", "project", "text"})+" shows the ids in use")
 }
 
 // repairCall is the set_frontmatter call that gives p's queue note the
@@ -1475,6 +1487,475 @@ func (s *queueStore) closeMany(a QueueArgs) *jsonx.Obj {
 	return failNext(fmt.Sprintf("%d of %d items were not closed: %s; the others were", len(refused), len(results), pystr.Quoted(refused)),
 		"each refused result's error and next_steps say how to close it; retry those alone").
 		Set("count", len(results)).Set("results", results)
+}
+
+// ----- merge and move ------------------------------------------------------
+
+// A merge folds a duplicate into the item that stays, and a move refiles an
+// item in another project's queue under that queue's next id. Each is a
+// sequence of single-note edits, every one through change under its note's
+// lock, ordered so a failure part way leaves a duplicate and never a lost
+// item: the note that gains the work first, then every other note whose
+// items depend on the old id, then the old item's note, which closes it. A
+// retry of the same call finishes what a failed one left: a merge does not
+// fold the same text twice, and a move finds the copy it already filed.
+
+// refileStep is one note's edit in a merge or a move: edit changes the body
+// and reports whether it did, and done says what it wrote, for a failure in
+// a later step.
+type refileStep struct {
+	p    queueProject
+	name string
+	edit func(b *queueBody) (bool, *jsonx.Obj)
+	done func() string
+}
+
+// runSteps runs steps in order and stops at the first that fails. A failure
+// in the first step wrote nothing and stands as it is; a later one names the
+// step that failed and what the earlier ones wrote, with the same call again
+// as the way to finish.
+func (s *queueStore) runSteps(steps []refileStep, again string) *jsonx.Obj {
+	var written []string
+	for _, st := range steps {
+		ran, changed := false, false
+		f := s.change(st.p, func(b *queueBody) *jsonx.Obj {
+			ran = false
+			var f *jsonx.Obj
+			if changed, f = st.edit(b); f != nil {
+				return f
+			}
+			ran = true
+			if !changed {
+				return jsonx.Fail("nothing to write")
+			}
+			return nil
+		})
+		if f != nil && ran && !changed {
+			continue
+		}
+		if f == nil {
+			written = append(written, st.done())
+			continue
+		}
+		if len(written) == 0 {
+			return f
+		}
+		out := jsonx.Failure().Merge(f)
+		given, _ := f.Get("next_steps")
+		prior, _ := given.([]string)
+		return steer(out.Set("error", fmt.Sprintf("%s failed: %s; already written: %s", st.name, f.Str("error"), strings.Join(written, "; "))).
+			Set("failed_step", st.name).Set("written", written),
+			append([]string{again + " to finish what is left, once what the error names is fixed"}, prior...)...)
+	}
+	return nil
+}
+
+// refileArgs refuses a field change given with a merge or a move, which
+// take none: each would be lost, so it goes to set in a call of its own.
+func refileArgs(a QueueArgs, stray bool, strayNames string) *jsonx.Obj {
+	changes := a.Text != nil || a.Owner != nil || a.Body != nil || a.Links != nil || a.HasBlockedBy || a.HasRepos ||
+		a.Base != nil || a.Transcript != nil || a.Priority != nil || a.HasOwns || a.Kind != "" || a.Status != "" ||
+		a.Resolution != "" || a.Claim || a.Release || a.Partial || a.Items != nil || a.Agent != ""
+	switch {
+	case changes:
+		return failNext(a.Action+" changes no field by hand; give the item's changes to set in a call of its own",
+			qcall("action", "set", "id", cmp.Or(a.Into, a.ID), "text", "..."))
+	case stray:
+		return failNext(a.Action+" takes no "+strayNames, refileExample(a.Action))
+	}
+	return nil
+}
+
+func refileExample(action string) string {
+	if action == "merge" {
+		return qcall("action", "merge", "id", "example-4", "into", "example-3")
+	}
+	return qcall("action", "move", "id", "example-4", "project", "<the project that takes it>")
+}
+
+// refilable refuses an item a merge or a move cannot take: one in a queue
+// this tool does not write (it is not there), or a done one.
+func (s *queueStore) refilable(p queueProject, it queue.Item, id string) *jsonx.Obj {
+	if it.ID == "" {
+		if _, f := s.readWritable(p); f != nil {
+			return f
+		}
+		return failNext(fmt.Sprintf("no item %q in %s", id, p.rel()), qcall("action", "list", "all", true, "contains", id))
+	}
+	if queue.Done(it.Status) {
+		return failNext(fmt.Sprintf("%s is %s → %s; only open or returned work is merged or moved", id, it.Status, it.Resolution),
+			qcall("action", "list", "id", id))
+	}
+	return nil
+}
+
+// preflight refuses before anything is written when a note a merge or a
+// move would change cannot take the write.
+func (s *queueStore) preflight(ps ...queueProject) *jsonx.Obj {
+	for _, p := range ps {
+		d, f := s.readWritable(p)
+		if f != nil {
+			return f
+		}
+		if !d.exists {
+			continue
+		}
+		if f := d.body.writable(p.rel()); f != nil {
+			return f
+		}
+		if id := d.body.duplicateID(); id != "" {
+			return duplicateFailure(p.rel(), id)
+		}
+	}
+	return nil
+}
+
+// dependents are the queues, other than skip, holding an item whose
+// blocked_by names id, and the doc_ids of the restricted queues this tool
+// cannot read for them.
+func (s *queueStore) dependents(id string, skip ...queueProject) (ps []queueProject, restricted []string) {
+	for _, p := range s.projects {
+		if slices.ContainsFunc(skip, func(q queueProject) bool { return q.name == p.name }) {
+			continue
+		}
+		d := s.cached(p)
+		if d.restricted {
+			restricted = append(restricted, p.docID())
+		}
+		if d.readable() && slices.ContainsFunc(d.body.items, func(x bodyItem) bool { return slices.Contains(x.it.BlockedBy, id) }) {
+			ps = append(ps, p)
+		}
+	}
+	return ps, restricted
+}
+
+// rewriteDeps points every blocked_by in b that names from at to, dropping
+// a repeat and an item's own id, and gives the ids of the items it changed.
+func rewriteDeps(b *queueBody, from, to string) []string {
+	var changed []string
+	for _, x := range b.items {
+		if slices.Contains(x.it.BlockedBy, from) {
+			changed = append(changed, x.it.ID)
+		}
+	}
+	for _, id := range changed {
+		i := b.find(id)
+		it := b.items[i].it
+		var next []string
+		for _, ref := range it.BlockedBy {
+			if ref == from {
+				ref = to
+			}
+			if ref != it.ID && !slices.Contains(next, ref) {
+				next = append(next, ref)
+			}
+		}
+		it.BlockedBy = next
+		b.put(i, it)
+	}
+	return changed
+}
+
+// closeRefiled closes from in b with resolution; an item already closed
+// with it is left as it is.
+func closeRefiled(b *queueBody, from, resolution string, rel string) (bool, *jsonx.Obj) {
+	i := b.find(from)
+	if i < 0 {
+		return false, failNext(fmt.Sprintf("no item %q in %s", from, rel), qcall("action", "list", "all", true, "contains", from))
+	}
+	it := b.items[i].it
+	if queue.Done(it.Status) {
+		if it.Resolution == resolution {
+			return false, nil
+		}
+		return false, failNext(fmt.Sprintf("%s is already %s → %s", from, it.Status, it.Resolution), qcall("action", "list", "id", from))
+	}
+	it.Status, it.Resolution = "closed", resolution
+	b.put(i, it)
+	return true, nil
+}
+
+// fold gives into what a merge takes from from: its text appended as
+// "(from <id>) <text>", the union of both blocked_by (but the two items
+// themselves) and repos, from's
+// links where into has none of that key, and the higher priority. into
+// keeps its own owner, agent, kind, body and every other field.
+func fold(into *queue.Item, from queue.Item) {
+	if gained := "(from " + from.ID + ") " + from.Text; !strings.Contains(into.Text, gained) {
+		into.Text += " " + gained
+	}
+	union := func(a, b []string, drop ...string) []string {
+		var out []string
+		for _, v := range slices.Concat(a, b) {
+			if !slices.Contains(drop, v) && !slices.Contains(out, v) {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	into.BlockedBy = union(into.BlockedBy, from.BlockedBy, into.ID, from.ID)
+	into.Repos = union(into.Repos, from.Repos)
+	for _, k := range queue.LinkKeys {
+		if v := from.Links[k]; v != "" && into.Links[k] == "" {
+			links := maps.Clone(into.Links)
+			if links == nil {
+				links = map[string]string{}
+			}
+			links[k] = v
+			into.Links = links
+		}
+	}
+	if queue.Rank(from.Priority) < queue.Rank(into.Priority) {
+		into.Priority = from.Priority
+	}
+}
+
+// heldWarning names the items among its another agent holds, or "".
+func heldWarning(its ...queue.Item) string {
+	var held []string
+	for _, it := range its {
+		if h := holder(it, ""); h != "" {
+			held = append(held, fmt.Sprintf("%s was held by agent %s", it.ID, h))
+		}
+	}
+	return strings.Join(held, "; ")
+}
+
+// refiled is the result of a merge or a move: the item that carries the
+// work, the old item as it closed, and the items whose blocked_by now name
+// the first.
+func refiled(p queueProject, it queue.Item, closedKey, from string, fromP queueProject, resolution string, deps, restricted []string, warning string) *jsonx.Obj {
+	out := jsonx.New("ok", true, "id", it.ID, "project", p.name, "doc_id", p.docID(), "relative_path", p.rel(), "item", itemObj(it, p.name),
+		closedKey, jsonx.New("id", from, "project", fromP.name, "status", "closed", "resolution", resolution),
+		"dependents", slices.DeleteFunc(slices.Clone(deps), func(id string) bool { return id == it.ID }))
+	if len(restricted) > 0 {
+		out.Set("skipped_restricted", restricted)
+	}
+	if warning != "" {
+		out.Set("warning", warning)
+	}
+	return out
+}
+
+// merge folds the item a.ID, a duplicate, into the item a.Into, and closes
+// it "merged into <into>".
+func (s *queueStore) merge(a QueueArgs) *jsonx.Obj {
+	from, into := pystr.Strip(a.ID), pystr.Strip(a.Into)
+	if from == "" || into == "" {
+		return failNext("merge needs id, the duplicate that closes, and into, the item that stays", refileExample("merge"))
+	}
+	if f := refileArgs(a, a.Project != "" || a.Repo != "" || a.Cwd != "" || a.All, "project, repo, cwd or all: id and into name the items wherever they are filed"); f != nil {
+		return f
+	}
+	for _, id := range []string{from, into} {
+		if _, _, ok := queue.SplitID(id); !ok {
+			return failNext(fmt.Sprintf("id %q is not <prefix>-<number>, such as example-3", id), refileExample("merge"))
+		}
+	}
+	if from == into {
+		return failNext(from+" is not merged into itself; into names the item that stays", refileExample("merge"))
+	}
+	sp, src, f := s.locate(from)
+	if f != nil {
+		return f
+	}
+	tp, dst, f := s.locate(into)
+	if f != nil {
+		return f
+	}
+	resolution := "merged into " + into
+	if queue.Done(src.Status) && src.Resolution == resolution && dst.ID != "" {
+		return refiled(tp, dst, "merged", from, sp, resolution, nil, nil, "").Set("no_op", true)
+	}
+	if f := cmp.Or(s.refilable(sp, src, from), s.refilable(tp, dst, into)); f != nil {
+		return f
+	}
+	others, restricted := s.dependents(from, sp, tp)
+	if f := s.preflight(slices.Concat([]queueProject{tp, sp}, others)...); f != nil {
+		return f
+	}
+	var merged queue.Item
+	var deps []string
+	// target folds the source into into and points p's dependents at it;
+	// in the source's own note it closes the source in the same edit.
+	target := func(p queueProject, closeToo bool) refileStep {
+		var mine []string
+		return refileStep{p: p, name: "fold " + from + " into " + into, done: func() string {
+			deps = append(deps, mine...)
+			return into + " took " + from + "'s text and fields"
+		}, edit: func(b *queueBody) (bool, *jsonx.Obj) {
+			i := b.find(into)
+			if i < 0 {
+				return false, failNext(fmt.Sprintf("no item %q in %s", into, p.rel()), qcall("action", "list", "all", true, "contains", into))
+			}
+			it, source := b.items[i].it, src
+			if closeToo {
+				if j := b.find(from); j >= 0 {
+					source = b.items[j].it
+				}
+			}
+			if queue.Done(it.Status) {
+				return false, failNext(fmt.Sprintf("%s is %s; only open or returned work takes a merge", into, it.Status), qcall("action", "list", "id", into))
+			}
+			before := queue.Format(it)
+			fold(&it, source)
+			if err := it.Validate(); err != nil {
+				return false, failNext(err.Error(), qcall("action", "set", "id", into)+" with what the error names fixed")
+			}
+			merged = it
+			changed := queue.Format(it) != before
+			if changed {
+				b.put(i, it)
+			}
+			mine = rewriteDeps(b, from, into)
+			changed = changed || len(mine) > 0
+			if closeToo {
+				closed, f := closeRefiled(b, from, resolution, p.rel())
+				if f != nil {
+					return false, f
+				}
+				changed = changed || closed
+			}
+			merged = b.items[b.find(into)].it
+			return changed, nil
+		}}
+	}
+	var steps []refileStep
+	if sp.name != tp.name {
+		steps = append(steps, target(tp, false))
+	}
+	steps = append(steps, s.dependentSteps(others, from, func() string { return into }, &deps)...)
+	if sp.name == tp.name {
+		steps = append(steps, target(tp, true))
+	} else {
+		steps = append(steps, s.sourceStep(sp, from, func() string { return into }, func() string { return resolution }, &deps))
+	}
+	if f := s.runSteps(steps, Call("queue", "action", "merge", "id", from, "into", into)); f != nil {
+		return f
+	}
+	return refiled(tp, merged, "merged", from, sp, resolution, deps, restricted, heldWarning(src, dst))
+}
+
+// dependentSteps point the items in each of ps that depend on from at the
+// id to gives once the first step has run.
+func (s *queueStore) dependentSteps(ps []queueProject, from string, to func() string, deps *[]string) []refileStep {
+	var out []refileStep
+	for _, p := range ps {
+		var mine []string
+		out = append(out, refileStep{p: p, name: "rewrite the dependents of " + from + " in " + p.rel(), done: func() string {
+			*deps = append(*deps, mine...)
+			return p.rel() + "'s dependents now name " + to()
+		}, edit: func(b *queueBody) (bool, *jsonx.Obj) {
+			mine = rewriteDeps(b, from, to())
+			return len(mine) > 0, nil
+		}})
+	}
+	return out
+}
+
+// sourceStep points the source's own note's dependents at to and closes the
+// source with resolution.
+func (s *queueStore) sourceStep(p queueProject, from string, to, resolution func() string, deps *[]string) refileStep {
+	var mine []string
+	return refileStep{p: p, name: "close " + from, done: func() string {
+		*deps = append(*deps, mine...)
+		return from + " closed"
+	}, edit: func(b *queueBody) (bool, *jsonx.Obj) {
+		mine = rewriteDeps(b, from, to())
+		closed, f := closeRefiled(b, from, resolution(), p.rel())
+		return closed || len(mine) > 0, f
+	}}
+}
+
+// move refiles the item a.ID in the queue a names by project, repo or cwd,
+// with every field, under that queue's next id, and closes the old item
+// "moved to <new id>".
+func (s *queueStore) move(a QueueArgs) *jsonx.Obj {
+	from := pystr.Strip(a.ID)
+	if from == "" {
+		return failNext("move needs id, the item that moves, and the project (or repo or cwd) whose queue takes it", refileExample("move"))
+	}
+	if f := refileArgs(a, a.Into != "" || a.All, "into or all: project, repo or cwd names the queue that takes the item"); f != nil {
+		return f
+	}
+	if _, _, ok := queue.SplitID(from); !ok {
+		return failNext(fmt.Sprintf("id %q is not <prefix>-<number>, such as example-3", from), refileExample("move"))
+	}
+	sp, src, f := s.locate(from)
+	if f != nil {
+		return f
+	}
+	tp, _, f := s.resolve(a)
+	if f != nil {
+		return f
+	}
+	if tp.name == sp.name {
+		return failNext(fmt.Sprintf("%s is already filed in %s; move takes another project's queue", from, sp.rel()), refileExample("move"))
+	}
+	const movedTo = "moved to "
+	if was, ok := strings.CutPrefix(src.Resolution, movedTo); ok && queue.Done(src.Status) {
+		if p, it, f := s.locate(was); f == nil && it.ID != "" && p.name == tp.name {
+			return refiled(tp, it, "moved", from, sp, src.Resolution, nil, nil, "").Set("no_op", true)
+		}
+	}
+	if f := s.refilable(sp, src, from); f != nil {
+		return f
+	}
+	others, restricted := s.dependents(from, sp, tp)
+	if f := s.preflight(slices.Concat([]queueProject{tp, sp}, others)...); f != nil {
+		return f
+	}
+	created := false
+	if !s.cached(tp).exists {
+		if r := s.create(tp); r.Failed() {
+			if again, err := s.read(tp); err != nil || !again.exists {
+				return r
+			}
+		} else {
+			created = true
+		}
+	}
+	nextID := s.allocator(tp)
+	var moved queue.Item
+	var deps, mine []string
+	newID := func() string { return moved.ID }
+	file := refileStep{p: tp, name: "file " + from + " in " + tp.rel(), done: func() string {
+		deps = append(deps, mine...)
+		return from + " filed as " + moved.ID + " in " + tp.rel()
+	}, edit: func(b *queueBody) (bool, *jsonx.Obj) {
+		changed := false
+		moved = src
+		moved.ID = ""
+		// A retry finds the copy a failed move already filed.
+		for _, x := range b.items {
+			c := src
+			c.ID = x.it.ID
+			if queue.Format(c) == queue.Format(x.it) {
+				moved = x.it
+				break
+			}
+		}
+		if moved.ID == "" {
+			moved.ID = nextID(b)
+			if err := moved.Validate(); err != nil {
+				return false, failNext(err.Error(), qcall("action", "set", "id", from)+" with what the error names fixed")
+			}
+			b.appendTo(queueOpen, queue.Format(moved))
+			changed = true
+		}
+		mine = rewriteDeps(b, from, moved.ID)
+		return changed || len(mine) > 0, nil
+	}}
+	steps := append([]refileStep{file}, s.dependentSteps(others, from, newID, &deps)...)
+	steps = append(steps, s.sourceStep(sp, from, newID, func() string { return movedTo + moved.ID }, &deps))
+	if f := s.runSteps(steps, Call("queue", "action", "move", "id", from, "project", tp.name)); f != nil {
+		return f
+	}
+	out := refiled(tp, moved, "moved", from, sp, movedTo+moved.ID, deps, restricted, heldWarning(src))
+	if created {
+		out.Set("created_queue", true)
+	}
+	return out
 }
 
 // holder is the agent holding it (open or returned, with an agent) when

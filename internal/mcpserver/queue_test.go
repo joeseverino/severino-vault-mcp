@@ -56,3 +56,25 @@ func TestQueueListTakesIDs(t *testing.T) {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+// merge and move each take one call: merge names the duplicate by id and the
+// item that stays by into, move the queue that takes the item by project.
+func TestQueueMergeAndMoveTakeOneCallEach(t *testing.T) {
+	reg, root := labsOnly(t)
+	tk.Doc(t, root+"/01 Projects/Example Site/index.md", "doc_id: project-example-site\ntitle: Example Site\ndoc_type: architecture_note\n"+
+		"system: Example\nenvironment: other\nstatus: active\nsensitivity: internal\nqueue_prefix: site", "# Example Site\n")
+	s := connect(t, reg)
+	for _, text := range []string{"Keep", "Duplicate", "Belongs elsewhere"} {
+		if r, isErr := call(t, s, "queue", map[string]any{"action": "add", "project": "backlog", "kind": "next", "text": text}); isErr {
+			t.Fatal(jsonx.Compact(r))
+		}
+	}
+	r, isErr := call(t, s, "queue", map[string]any{"action": "merge", "id": "backlog-2", "into": "backlog-1"})
+	if isErr || tk.Get(r, "item.text") != "Keep (from backlog-2) Duplicate" || tk.Get(r, "merged.status") != "closed" {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r, isErr = call(t, s, "queue", map[string]any{"action": "move", "id": "backlog-3", "project": "Example Site"})
+	if isErr || r.Str("id") != "site-1" || tk.Get(r, "moved.resolution") != "moved to site-1" {
+		t.Fatal(jsonx.Compact(r))
+	}
+}

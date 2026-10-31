@@ -221,14 +221,15 @@ func init() {
 			},
 			Run: runLogEntries},
 		{Name: "queue", Effect: "vault_write",
-			Summary: "Add, list, set, claim or close work items in a project's queue (01 Projects/<project>/Queue.md, " +
+			Summary: "Add, list, set, claim, close, merge or move work items in a project's queue (01 Projects/<project>/Queue.md, " +
 				"or 07 Backlog/Queue.md), and print compact JSON; the MCP queue tool. Hooks call it: name the queue with --cwd, and " +
 				"pass a value that starts with a dash as --flag=value. Exits 0 if ok, 1 on a refused call, 2 on a usage error.",
 			Args: []Arg{
-				{Name: "action", Help: "list, add, set or close. close needs --resolution: queue close example-3 --resolution 'example-repo@abc1234'.", Choices: core.QueueActions},
-				{Name: "id", Optional: true, Help: "set, close: one item's id, <prefix>-<number>, e.g. example-3; one id per call (--items closes several). " +
+				{Name: "action", Help: "list, add, set, close, merge or move. close needs --resolution: queue close example-3 --resolution 'example-repo@abc1234'. " +
+					"merge folds a duplicate into another item: queue merge example-4 --into example-3. move refiles an item in another queue: queue move example-4 --project example-site.", Choices: core.QueueActions},
+				{Name: "id", Optional: true, Help: "set, close, move: one item's id (merge: the duplicate that closes), <prefix>-<number>, e.g. example-3; one id per call (--items closes several). " +
 					"list: one id or several, comma-separated, read whole from any queue with every status unless --status is given; missing names the ids no queue holds."},
-				{Name: "--project", Help: "The queue's project folder under 01 Projects, or backlog.", TakesValue: true},
+				{Name: "--project", Help: "The queue's project folder under 01 Projects, or backlog. move: the queue that takes the item (or --repo or --cwd).", TakesValue: true},
 				{Name: "--repo", Help: "A repository directory name, resolved through each project's index.md repos.", TakesValue: true},
 				{Name: "--cwd", Help: "A working directory, resolved to its repository and then its project.", TakesValue: true},
 				{Name: "--all", Help: "list: every queue."},
@@ -256,6 +257,8 @@ func init() {
 				{Name: "--claim", Help: "set: take the item for --owner (and --agent) only if no other owner or agent holds it and it is not done; it becomes open."},
 				{Name: "--release", Help: "set: hand the item back to the queue: no agent or owner, kind next (from delegated), status open. With an id, --agent names the holder it must have."},
 				{Name: "--resolution", Help: "close: one line, e.g. repo@sha, a PR, a doc id, or why it was dropped.", TakesValue: true},
+				{Name: "--into", Help: "merge: the item that stays; it gains the duplicate's text as (from <id>) <text>, both items' blocked-by and repos, " +
+					"the duplicate's links where it has none and the higher priority, and the duplicate closes 'merged into <into>'.", TakesValue: true},
 				{Name: "--partial", Help: "close: record the --resolution repo@sha landings; the item closes when every repo in its repos has one."},
 				{Name: "--items", Help: "close: several items in one call instead of an id, each <id>=<resolution> (a bare <id> takes --resolution); " +
 					"--status applies to all. Each queue is rewritten once; results holds one entry per item, so a refused one leaves the rest closed.",

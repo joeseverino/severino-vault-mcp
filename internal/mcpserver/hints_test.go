@@ -84,6 +84,10 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		{"queue", map[string]any{"action": "add", "cwd": root, "kind": "next", "text": "Unmapped"}},
 		{"queue", map[string]any{"action": "add", "project": "backlog", "kind": "next", "text": "Ranked", "priority": "high"}},
 		{"queue", map[string]any{"action": "list", "project": "backlog", "ready": true, "fields": []string{"id", "priority"}}},
+		{"queue", map[string]any{"action": "add", "project": "backlog", "kind": "next", "text": "Duplicate", "blocked_by": []string{"backlog-1"}}},
+		{"queue", map[string]any{"action": "merge", "id": "backlog-4", "into": "backlog-3"}},
+		{"queue", map[string]any{"action": "merge", "id": "backlog-3", "into": "backlog-3"}},
+		{"queue", map[string]any{"action": "move", "id": "backlog-3", "project": "backlog"}},
 	}
 	resolved := map[string]*jsonschema.Resolved{}
 	for _, name := range coreTools {

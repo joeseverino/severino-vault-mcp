@@ -99,3 +99,77 @@ func TestACloseOverSeveralItemsAlreadyClosedWritesNothing(t *testing.T) {
 		}
 	}
 }
+
+const siteQueue = "01 Projects/example-site/Queue.md"
+
+// A merge or a move across queues writes the note that gains the work
+// before it closes the old item, so a failure between the two leaves a
+// duplicate, never a lost item; the failure names the step, what was
+// written, and the same call as the way to finish, which then completes
+// without filing or folding the work twice.
+func TestAFailureBetweenTheStepsLeavesADuplicateAndARetryFinishes(t *testing.T) {
+	for _, action := range []string{"move", "merge"} {
+		t.Run(action, func(t *testing.T) {
+			root, v := queueVault(t)
+			into := add(t, v, "example-site", "next", "Stays")
+			from := add(t, v, "Example Tracker", "next", "Goes")
+			args := core.QueueArgs{Action: action, ID: from, Project: "example-site"}
+			if action == "merge" {
+				args = core.QueueArgs{Action: action, ID: from, Into: into}
+			}
+			var order []string
+			prev := fsx.BeforeReplace
+			t.Cleanup(func() { fsx.BeforeReplace = prev })
+			fsx.BeforeReplace = func(rel string) {
+				order = append(order, rel)
+				if rel == siteQueue && len(order) == 1 {
+					// An outside writer leaves a line the queue cannot read in
+					// the old item's note, so its close is refused.
+					path := filepath.Join(root, trackerQueue)
+					tk.Write(t, path, strings.Replace(tk.Read(t, path), "\n\n## Closed", "\n"+unparsedLine+"\n\n## Closed", 1))
+				}
+			}
+			r := core.Queue(v, args)
+			if r.Bool("ok") || r.Str("failed_step") != "close "+from || !tk.Has(r, "written") ||
+				!strings.HasPrefix(jsonx.Compact(tk.Get(r, "next_steps.0")), `"queue(action=\"`+action+`\"`) {
+				t.Fatal(jsonx.Compact(r))
+			}
+			if len(order) != 1 || order[0] != siteQueue {
+				t.Fatalf("writes in order %v; the target's note comes first", order)
+			}
+			site := tk.Read(t, filepath.Join(root, siteQueue))
+			if !strings.Contains(site, "Goes") {
+				t.Fatalf("the target lost the work:\n%s", site)
+			}
+			if item(t, v, from).Str("status") != "open" {
+				t.Fatal("the old item closed though its note took no write")
+			}
+			path := filepath.Join(root, trackerQueue)
+			tk.Write(t, path, strings.Replace(tk.Read(t, path), unparsedLine+"\n", "", 1))
+			fsx.BeforeReplace = prev
+			again := mustOK(t, core.Queue(v, args))
+			if site := tk.Read(t, filepath.Join(root, siteQueue)); strings.Count(site, "Goes") != 1 {
+				t.Fatalf("the retry filed the work twice:\n%s", site)
+			}
+			if old := item(t, v, from); old.Str("status") != "closed" || !strings.HasSuffix(old.Str("resolution"), again.Str("id")) {
+				t.Fatal(jsonx.Compact(old), jsonx.Compact(again))
+			}
+		})
+	}
+}
+
+// A move whose target note takes an outside append inside its write re-runs
+// on what is there: the appended line stays, and the item is filed once,
+// under an id past the one appended.
+func TestAMoveReRunsOnAnOutsideAppendToTheTarget(t *testing.T) {
+	root, v := queueVault(t)
+	add(t, v, "example-site", "next", "Already there")
+	from := add(t, v, "Example Tracker", "next", "Goes")
+	wait := tk.AppendDuringWrite(t, root, siteQueue, "- [ ] Typed in Obsidian #queue/next  [id:: example-site-5]", false)
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "move", ID: from, Project: "example-site"}))
+	wait()
+	site := tk.Read(t, filepath.Join(root, siteQueue))
+	if r.Str("id") != "example-site-6" || !strings.Contains(site, "Typed in Obsidian") || strings.Count(site, "Goes") != 1 {
+		t.Fatal(jsonx.Compact(r), site)
+	}
+}

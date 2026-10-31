@@ -536,7 +536,7 @@ func runQueue(c *Ctx, p Parsed) int {
 		BlockedBy: p.List("blocked_by"), HasBlockedBy: p.Has("blocked_by"), Repos: p.List("repos"), HasRepos: p.Has("repos"),
 		Base: optStr(p, "base"), Transcript: optStr(p, "transcript"), Priority: optStr(p, "priority"), Owns: p.List("owns"), HasOwns: p.Has("owns"),
 		Partial: p.Bool("partial"), Status: p.Str("status"), Ready: p.Bool("ready"),
-		Contains: p.Str("contains"), Limit: p.Int("limit"), Claim: p.Bool("claim"), Release: p.Bool("release"), Resolution: p.Str("resolution"),
+		Contains: p.Str("contains"), Limit: p.Int("limit"), Claim: p.Bool("claim"), Release: p.Bool("release"), Resolution: p.Str("resolution"), Into: p.Str("into"),
 		View: view(p),
 	}
 	if p.Has("items") {

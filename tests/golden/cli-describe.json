@@ -973,31 +973,33 @@
     },
     {
       "name": "queue",
-      "summary": "Add, list, set, claim or close work items in a project's queue (01 Projects/<project>/Queue.md, or 07 Backlog/Queue.md), and print compact JSON; the MCP queue tool. Hooks call it: name the queue with --cwd, and pass a value that starts with a dash as --flag=value. Exits 0 if ok, 1 on a refused call, 2 on a usage error.",
+      "summary": "Add, list, set, claim, close, merge or move work items in a project's queue (01 Projects/<project>/Queue.md, or 07 Backlog/Queue.md), and print compact JSON; the MCP queue tool. Hooks call it: name the queue with --cwd, and pass a value that starts with a dash as --flag=value. Exits 0 if ok, 1 on a refused call, 2 on a usage error.",
       "args": [
         {
           "name": "action",
           "positional": true,
           "required": true,
-          "help": "list, add, set or close. close needs --resolution: queue close example-3 --resolution 'example-repo@abc1234'.",
+          "help": "list, add, set, close, merge or move. close needs --resolution: queue close example-3 --resolution 'example-repo@abc1234'. merge folds a duplicate into another item: queue merge example-4 --into example-3. move refiles an item in another queue: queue move example-4 --project example-site.",
           "choices": [
             "list",
             "add",
             "set",
-            "close"
+            "close",
+            "merge",
+            "move"
           ]
         },
         {
           "name": "id",
           "positional": true,
           "required": false,
-          "help": "set, close: one item's id, <prefix>-<number>, e.g. example-3; one id per call (--items closes several). list: one id or several, comma-separated, read whole from any queue with every status unless --status is given; missing names the ids no queue holds."
+          "help": "set, close, move: one item's id (merge: the duplicate that closes), <prefix>-<number>, e.g. example-3; one id per call (--items closes several). list: one id or several, comma-separated, read whole from any queue with every status unless --status is given; missing names the ids no queue holds."
         },
         {
           "name": "--project",
           "positional": false,
           "required": false,
-          "help": "The queue's project folder under 01 Projects, or backlog.",
+          "help": "The queue's project folder under 01 Projects, or backlog. move: the queue that takes the item (or --repo or --cwd).",
           "flags": [
             "--project"
           ],
@@ -1270,6 +1272,16 @@
           "help": "close: one line, e.g. repo@sha, a PR, a doc id, or why it was dropped.",
           "flags": [
             "--resolution"
+          ],
+          "takes_value": true
+        },
+        {
+          "name": "--into",
+          "positional": false,
+          "required": false,
+          "help": "merge: the item that stays; it gains the duplicate's text as (from <id>) <text>, both items' blocked-by and repos, the duplicate's links where it has none and the higher priority, and the duplicate closes 'merged into <into>'.",
+          "flags": [
+            "--into"
           ],
           "takes_value": true
         },
