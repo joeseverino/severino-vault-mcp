@@ -880,3 +880,34 @@ func TestAnIDTwoQueuesHoldIsRefusedNamingBoth(t *testing.T) {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+// A list whose fields leave out body reads no body link, so it builds no
+// vault index; one that asks for body, or for the whole item, resolves it.
+func TestAListWithoutBodyBuildsNoIndex(t *testing.T) {
+	root, v := queueVault(t)
+	v.Loader.Config.CacheSeconds = 3600
+	doc := func(name string) string {
+		tk.Doc(t, filepath.Join(root, "01 Projects/Example Tracker/"+name+".md"),
+			"doc_id: project-"+strings.ToLower(name)+"\ntitle: "+name+"\ndoc_type: architecture_note\nsystem: Example\n"+
+				"environment: other\nstatus: active\nsensitivity: internal", "# "+name+"\n")
+		return "project-" + strings.ToLower(name)
+	}
+	doc("Alpha")
+	tk.Doc(t, filepath.Join(root, trackerQueue), "doc_id: queue-example-tracker\ntitle: Q\ndoc_type: queue\nsystem: Example\nstatus: active",
+		"## Open\n\n- [ ] One ([[Alpha|notes]]) #queue/next  [id:: ex-1]\n- [ ] Two ([[Beta|notes]]) #queue/next  [id:: ex-2]\n\n## Closed\n")
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker"}))
+	if len(ids(r)) != 2 || jsonx.Compact(tk.Get(r, "items.0.text")) != `"One"` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	// An index built by that list is trusted for the cache window, and would
+	// lack this note.
+	beta := doc("Beta")
+	for _, a := range []core.QueueArgs{{Fields: []string{"id", "body"}}, {Full: true}} {
+		a.Action, a.Project = "list", "Example Tracker"
+		r = mustOK(t, core.Queue(v, a))
+		if tk.Get(r, "items.1.body") != beta {
+			t.Fatalf("%+v: %s", a, jsonx.Compact(r))
+		}
+		v.Loader.Index(true)
+	}
+}

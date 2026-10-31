@@ -2256,6 +2256,8 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			origins = targets[0].repos
 		}
 	}
+	_, wantsBody := m["body"]
+	wantsBody = wantsBody || m == nil
 	var matched queueMatches
 	for _, p := range scan {
 		home := slices.ContainsFunc(targets, func(q queueProject) bool { return q.name == p.name })
@@ -2270,7 +2272,12 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			unparsed += len(d.body.unparsed)
 		}
 		for i := range d.body.items {
-			it := d.body.item(i)
+			// Only body reads the resolved link, which builds the vault
+			// index; every other field is on the line.
+			it := d.body.items[i].parsed
+			if wantsBody {
+				it = d.body.item(i)
+			}
 			if !home && (it.Kind != "delegated" || !slices.ContainsFunc(origins, func(o string) bool { return strings.EqualFold(o, it.Origin) })) || !keep(it) {
 				continue
 			}
