@@ -182,3 +182,57 @@ func TestARefusedFieldNamesWhatItMeant(t *testing.T) {
 		}
 	}
 }
+
+// noteDoc adds an internal doc of docType at file under the vault root.
+func noteDoc(t *testing.T, root, file, docID, title, docType, body string) {
+	t.Helper()
+	tk.Doc(t, filepath.Join(root, file), `
+doc_id: `+docID+`
+title: `+title+`
+doc_type: `+docType+`
+system: Example
+environment: other
+status: active
+sensitivity: internal
+last_reviewed: 2026-09-01
+`, body)
+}
+
+// A long append-only log mentions most things more often than the doc about
+// them, in many short entries under one heading. A text find, for a token
+// (ripgrep's path) or for words (BM25's), ranks the short runbook a query is
+// about above it, and a query about the log, by its title, still finds it.
+func TestATextFindRanksALongLogBelowTheRunbookAQueryIsAbout(t *testing.T) {
+	requireRG(t)
+	root := tk.FakeVault(t)
+	var log strings.Builder
+	log.WriteString("# Example Log\n\n## Entries\n\n")
+	for i := range 400 {
+		fmt.Fprintf(&log, "- 2026-01-%02d · worker · example-repo · the build ran and the check passed as before.\n", i%28+1)
+		if i%50 == 25 {
+			log.WriteString("- 2026-01-15 · worker · example-repo · the zebrafish feeder was late again.\n")
+		}
+	}
+	log.WriteString("- 2026-01-16 · worker · example-repo · rotate the relay password: the relay credentials rotate with the relay password script, and the relay password credentials rotate weekly.\n")
+	noteDoc(t, root, "02 Infrastructure/Example Log.md", "infra-example-log", "Example Log", "architecture_note", log.String())
+	noteDoc(t, root, "03 Runbooks/Tank Care.md", "rb-tank-care", "Tank Care", "runbook",
+		"# Tank Care\n\n## Feeding\n\nFeed the zebrafish twice a day.\nThe zebrafish feeder holds a week.\n"+
+			"Check the zebrafish after a trip.\nA zebrafish fry eats powder.\nLog each zebrafish count.\n")
+	noteDoc(t, root, "03 Runbooks/Mail.md", "rb-mail", "Mail", "runbook",
+		"# Mail\n\n## Overview\n\nThe mail service.\n\n## Credentials\n\nTo rotate the relay password, run the script; the credentials change with it.\n\n"+
+			strings.Repeat("The relay keeps a queue of outbound mail and retries on failure.\n", 15))
+	for _, name := range []string{"Backups", "Printers", "Wiki"} {
+		noteDoc(t, root, "02 Infrastructure/"+name+".md", "infra-"+strings.ToLower(name), name, "architecture_note",
+			"# "+name+"\n\n## Overview\n\n"+name+" run on the shared host.\n")
+	}
+	v := tk.Vault(root)
+	for q, want := range map[string]string{
+		"zebrafish":                         "rb-tank-care",
+		"rotate relay password credentials": "rb-mail",
+		"Example Log":                       "infra-example-log",
+	} {
+		if hits := tk.IDs(tk.Hits(findBy(v, q, "text"), "hits")); len(hits) == 0 || hits[0] != want {
+			t.Errorf("%q: want %s first, got %v", q, want, hits)
+		}
+	}
+}

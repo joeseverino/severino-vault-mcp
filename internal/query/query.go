@@ -171,8 +171,9 @@ func QueryWords(query string, caseSensitive bool) []string {
 }
 
 // SearchBody searches indexed doc bodies: a multi-word query matches docs
-// whose body holds any of its words, those holding the most first; anything
-// else is a ripgrep pattern. Matches
+// whose body holds any of its words, ranked by relevance to all of them;
+// anything else is a ripgrep pattern, its hits ranked by matching lines
+// weighed against body length. Matches
 // inside frontmatter are dropped, restricted bodies are never searched, and
 // only the docs keep accepts are returned or counted.
 func SearchBody(l *vault.Loader, query string, limit, contextLines int, caseSensitive bool, keep Keep) *jsonx.Obj {
@@ -279,11 +280,22 @@ func SearchBody(l *vault.Loader, query string, limit, contextLines int, caseSens
 	for _, d := range idx.WithArchived() {
 		byPath[fsx.Resolve(d.Path)] = d
 	}
+	// Hits rank by their matching lines weighed against body length
+	// (search.LineWeight), so a long log that mentions a token a few more
+	// times than a short runbook does not outrank it.
+	avg := 0.0
+	if docs := keep.docs(idx.WithArchived()); len(docs) > 0 {
+		for _, d := range docs {
+			avg += float64(len(d.Body))
+		}
+		avg /= float64(len(docs))
+	}
 	type docHits struct {
-		hit   *jsonx.Obj
-		count int
-		lr    string
-		title string
+		hit    *jsonx.Obj
+		count  int
+		weight float64
+		lr     string
+		title  string
 	}
 	var hits []docHits
 	restricted, unindexed := 0, 0
@@ -330,9 +342,12 @@ func SearchBody(l *vault.Loader, query string, limit, contextLines int, caseSens
 		if d.Sensitivity == gate.Sensitive {
 			hit.Set("advisory", gate.Advisory(d.Sensitivity, false))
 		}
-		hits = append(hits, docHits{hit, count, d.LastReviewed, d.Title})
+		hits = append(hits, docHits{hit, count, search.LineWeight(count, len(d.Body), avg), d.LastReviewed, d.Title})
 	}
 	slices.SortStableFunc(hits, func(a, b docHits) int {
+		if a.weight != b.weight {
+			return cmp.Compare(b.weight, a.weight)
+		}
 		if a.count != b.count {
 			return b.count - a.count
 		}

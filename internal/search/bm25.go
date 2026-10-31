@@ -12,13 +12,14 @@ import (
 )
 
 // The BM25 parameters: k1 at the top of the usual 1.2 to 2.0 range, the
-// textbook b, and the field weights (the boost a term gets in that field)
+// textbook b with a milder bLines for LineWeight, and the field weights (the boost a term gets in that field)
 // with the title over metadata and heading, each over the body. They sit on
 // the plateau of a grid over k1, b and the weights scored by internal/evals;
 // change them only with those numbers.
 const (
-	k1 = 2.0
-	b  = 0.75
+	k1     = 2.0
+	b      = 0.75
+	bLines = 0.3
 )
 
 var weight = [nFields]float64{fTitle: 5, fMeta: 2, fHeading: 2, fBody: 1}
@@ -30,6 +31,21 @@ const (
 	fBody
 	nFields
 )
+
+// LineWeight is BM25's term frequency weight for a text search's count of
+// matching lines in a body length bytes long, against an average body of avg
+// bytes: it saturates in lines and falls as the body grows past the average.
+// Its length normalization is milder than a term's: ripgrep caps the count,
+// and the weight need only pull a body many times the average, such as a long
+// log, below the shorter docs a token is about.
+func LineWeight(lines, length int, avg float64) float64 {
+	norm := 1.0
+	if avg > 0 {
+		norm = 1 - bLines + bLines*float64(length)/avg
+	}
+	c := float64(lines)
+	return c / (k1*norm + c)
+}
 
 // Hit is a doc ranked by its best section: Section is the unit that scored
 // (nil for a doc without sections or with a restricted body, whose one unit
