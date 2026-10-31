@@ -19,7 +19,7 @@ import (
 
 // CreateDoc writes a new doc, frontmatter and body, in one atomic create.
 // The block is built and checked the way set_frontmatter creates one, so a
-// created doc always passes validate.
+// created doc always passes validate. A refusal names every problem at once.
 func CreateDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.Profile) *jsonx.Obj {
 	return createDoc(l, relativePath, body, c, p, true)
 }
@@ -30,66 +30,113 @@ func CreateNote(l *vault.Loader, relativePath, body string, c Changes, p *schema
 	return createDoc(l, relativePath, body, c, p, false)
 }
 
-func createDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.Profile, titled bool) *jsonx.Obj {
-	if msg := c.undeclared(p); msg != "" {
-		return jsonx.Fail(msg)
-	}
-	archive := ""
-	if l.Config.Archived(strings.TrimLeft(relativePath, "/")) {
-		archive = l.Config.ArchiveDir
-	}
-	fm := newFrontmatter(c, p)
+// CreateProblems is every problem CreateDoc would refuse a create with, none
+// when it would go through, and writes nothing. relativePath "" and body nil
+// are a create that names neither, so the list says it needs them too.
+func CreateProblems(l *vault.Loader, relativePath string, body *string, c Changes, p *schema.Profile) []string {
 	v, err := fsx.OpenVault(l.Config.VaultPath)
 	if err != nil {
-		return jsonx.Fail("write failed: " + err.Error())
+		return []string{"write failed: " + err.Error()}
 	}
 	defer v.Close()
+	return planCreate(l, v, relativePath, body, c, p).errs
+}
+
+// createPlan is a create checked: the vault-relative path, the block it
+// writes, and every problem with it.
+type createPlan struct {
+	rel  string
+	fm   *jsonx.Obj
+	errs []string
+}
+
+// checkPath is where a create at relativePath writes, the archive dir when
+// that is in it, and the problem with the place: outside the vault, in a
+// read-only folder, no note under the indexed dirs, or a file already there.
+func checkPath(l *vault.Loader, v *fsx.Vault, relativePath string) (rel, archive string, errs []string) {
 	rel, err := v.Rel(strings.TrimLeft(relativePath, "/"))
 	if err != nil {
-		return jsonx.Fail("path escapes vault root: " + relativePath)
+		return "", "", []string{"path escapes vault root: " + relativePath}
 	}
-	if refused := readOnly(l, rel); refused != nil {
-		return refused
-	}
-	if archive != "" && !l.Config.Archived(rel) {
-		archive = ""
+	if l.Config.Archived(rel) {
+		archive = l.Config.ArchiveDir
 	}
 	writable := l.Config.IndexedDirs
 	if archive != "" {
 		writable = []string{archive}
 	}
-	if !vault.IsDocPath(rel, writable) {
-		return jsonx.Fail(fmt.Sprintf("relative_path must be a .md file under the indexed dirs %s: %s", pystr.Quoted(l.Config.IndexedDirs), relativePath))
+	_, statErr := v.Stat(rel)
+	switch refused := readOnly(l, rel); {
+	case refused != nil:
+		errs = append(errs, refused.Str("error"))
+	case !vault.IsDocPath(rel, writable):
+		errs = append(errs, fmt.Sprintf("relative_path must be a .md file under the indexed dirs %s: %s", pystr.Quoted(l.Config.IndexedDirs), relativePath))
+	case statErr == nil:
+		errs = append(errs, existsProblem(rel))
 	}
-	exists := jsonx.Fail("file already exists: " + rel + "; edit its body with write_doc mode replace_section or append_section")
-	if _, err := v.Stat(rel); err == nil {
-		return exists
+	return rel, archive, errs
+}
+
+func planCreate(l *vault.Loader, v *fsx.Vault, relativePath string, body *string, c Changes, p *schema.Profile) createPlan {
+	pl := createPlan{fm: newFrontmatter(c, p), errs: c.undeclared(p)}
+	var lacking []string
+	if pystr.Strip(relativePath) == "" {
+		lacking = append(lacking, "relative_path")
 	}
-	errs := createProblems("creating a doc needs ", c, fm, rel, archive, p, l.Index(true))
-	if strings.HasPrefix(pystr.LStrip(body), "---") {
-		errs = append(errs, "body starts with a `---` block; pass the body without frontmatter and give its fields as arguments")
+	if body == nil {
+		lacking = append(lacking, "body")
 	}
-	if len(errs) > 0 {
-		return jsonx.Fail(strings.Join(errs, "; "))
+	archive := ""
+	if !slices.Contains(lacking, "relative_path") {
+		var errs []string
+		pl.rel, archive, errs = checkPath(l, v, relativePath)
+		pl.errs = append(pl.errs, errs...)
 	}
+	errs := createProblems("creating a doc needs ", lacking, c, pl.fm, pl.rel, archive, p, l.Index(true))
+	for _, e := range errs {
+		if !slices.Contains(pl.errs, e) {
+			pl.errs = append(pl.errs, e)
+		}
+	}
+	if body != nil && strings.HasPrefix(pystr.LStrip(*body), "---") {
+		pl.errs = append(pl.errs, "body starts with a `---` block; pass the body without frontmatter and give its fields as arguments")
+	}
+	return pl
+}
+
+func createDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.Profile, titled bool) *jsonx.Obj {
+	v, err := fsx.OpenVault(l.Config.VaultPath)
+	if err != nil {
+		return jsonx.Fail("write failed: " + err.Error())
+	}
+	defer v.Close()
+	pl := planCreate(l, v, relativePath, &body, c, p)
+	if len(pl.errs) > 0 {
+		return jsonx.Fail(strings.Join(pl.errs, "; "))
+	}
+	rel := pl.rel
 	if titled && !hasH1(body) {
 		body = "# " + c.Str("title") + "\n\n" + body
 	}
 	if !strings.HasSuffix(body, "\n") {
 		body += "\n"
 	}
-	text := frontmatter.Serialize(fm) + body
+	text := frontmatter.Serialize(pl.fm) + body
 	if err := v.MkdirAll(filepath.Dir(rel)); err != nil {
 		return jsonx.Fail("write failed: " + err.Error())
 	}
 	if err := v.AtomicCreate(rel, text); err != nil {
 		if errors.Is(err, fsx.ErrExists) {
-			return exists
+			return jsonx.Fail(existsProblem(rel))
 		}
 		return jsonx.Fail("write failed: " + err.Error())
 	}
 	l.Index(true)
 	return jsonx.New("ok", true, "doc_id", c.Str("doc_id"), "relative_path", rel, "wrote_bytes", len(text), "next_step", nextStep)
+}
+
+func existsProblem(rel string) string {
+	return "file already exists: " + rel + "; edit its body with write_doc mode replace_section or append_section"
 }
 
 func hasH1(body string) bool {

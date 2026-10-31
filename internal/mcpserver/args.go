@@ -59,9 +59,8 @@ func (h *handlers) vaultProp(desc string) *jsonx.Obj {
 // addTool registers every tool, core or provider, so a call naming an argument
 // its schema doesn't declare fails before the handler runs: a mistyped key
 // would otherwise be dropped and the call answer as if it had done the work.
-// scope, when set, narrows the declared arguments to the ones the call's
-// vault takes.
-func addTool(s *mcp.Server, tool *mcp.Tool, scope argScope, next mcp.ToolHandler) {
+// rules add a core tool's own checks to the schema's.
+func addTool(s *mcp.Server, tool *mcp.Tool, rules argRules, next mcp.ToolHandler) {
 	valid, closed := declaredArgs(tool.InputSchema)
 	if !closed {
 		s.AddTool(tool, next)
@@ -69,22 +68,27 @@ func addTool(s *mcp.Server, tool *mcp.Tool, scope argScope, next mcp.ToolHandler
 	}
 	s.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		own, vault := valid, ""
-		if scope != nil {
-			if v, name := scope(req.Params.Arguments); v != nil {
+		if rules.scope != nil {
+			if v, name := rules.scope(req.Params.Arguments); v != nil {
 				own, vault = v, name
 			}
 		}
 		if err := unknownArgs(req.Params.Arguments, own, vault); err != nil {
-			return argFailure(tool, req.Params.Arguments, err), nil
+			return argFailure(tool, req.Params.Arguments, err, rules.refusal), nil
 		}
 		return next(ctx, req)
 	})
 }
 
-// argScope is the arguments a call's vault takes of a tool's declared ones,
-// which name every vault's frontmatter fields, and that vault's name; nil
-// when the call names no vault this server has.
-type argScope func(raw json.RawMessage) (valid []string, vault string)
+// argRules are what a core tool adds to the schema's check of a call.
+type argRules struct {
+	// scope is the arguments a call's vault takes of the tool's declared
+	// ones, which name every vault's frontmatter fields, and that vault's
+	// name; nil when the call names no vault this server has.
+	scope func(raw json.RawMessage) (valid []string, vault string)
+	// refusal is the tool's own refusal of a call, without running it.
+	refusal func(args *jsonx.Obj) *jsonx.Obj
+}
 
 // declaredArgs reads a schema's property names. A schema that declares no
 // properties, or allows additional ones, is open.

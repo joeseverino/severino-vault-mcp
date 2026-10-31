@@ -54,6 +54,10 @@ user's Touch ID approval through 1Password, from the top-level session only.
 Every `ok: false` result is an MCP tool error (`isError`) with `error` and
 `next_steps`: the calls that recover from it, each naming a tool. A `find` with no hits carries them too.
 Take one of them before guessing.
+A refusal names everything wrong with the call at once: an unknown argument
+comes back with the one it meant, renamed in the step, and a refused
+`write_doc` create with every problem and one call that fixes them all. Set
+each `"..."` that call carries as the error says and retry once.
 An upgraded server binary takes over a running session at its next call. A
 `warning` that the new binary could not take over comes once and means answers
 still come from the old one until the server is reconnected (`/mcp`, then

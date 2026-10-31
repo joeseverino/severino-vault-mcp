@@ -487,7 +487,7 @@ func TestWriteDocCreateWithoutDocsOfItsTypeNamesOnlyThePrefixes(t *testing.T) {
 	if msg := r.Str("error"); r.Bool("ok") || !strings.HasSuffix(msg, "doc_id is needed: it starts with one of "+pystr.Quoted(schema.Labs.DocIDPrefixes)) {
 		t.Fatal(jsonx.Compact(r))
 	}
-	if steps := jsonx.Compact(tk.Get(r, "next_steps")); !strings.Contains(steps, "a doc_id that starts with a prefix the error lists") {
+	if steps := jsonx.Compact(tk.Get(r, "next_steps")); !strings.Contains(steps, `doc_id=\"...\"`) || !strings.Contains(steps, `each \"...\" set as the error says`) {
 		t.Fatal(steps)
 	}
 }

@@ -24,15 +24,43 @@ import (
 
 // argFailure is a refused call's result. It stays a tool error, so a client
 // doesn't hold it to the tool's output schema, and carries the failure as
-// structured content too.
-func argFailure(tool *mcp.Tool, raw json.RawMessage, err error) *mcp.CallToolResult {
+// structured content too. refusal, when set, is the tool's own refusal of a
+// call with its unknown arguments renamed or left out: an unknown argument's
+// refusal names that one's problems and fixes too, so one retry fixes both.
+func argFailure(tool *mcp.Tool, raw json.RawMessage, err error, refusal func(*jsonx.Obj) *jsonx.Obj) *mcp.CallToolResult {
 	o := jsonx.Fail(err.Error())
-	if ae, ok := errors.AsType[argError](err); ok {
-		if steps := argSteps(tool, raw, ae); len(steps) > 0 {
-			o.Set("next_steps", steps)
+	ae, ok := errors.AsType[argError](err)
+	if !ok {
+		return result(o)
+	}
+	if len(ae.unknown) > 0 && refusal != nil {
+		fixed := givenArgs(raw)
+		notes := fixUnknown(tool, fixed, ae)
+		if r := refusal(fixed); r != nil && r.Failed() {
+			steps, _ := r.Get("next_steps")
+			list, _ := steps.([]string)
+			list = slices.Clone(list)
+			if len(list) > 0 {
+				list[0] += "; " + notes
+			}
+			return result(jsonx.Fail(err.Error()+"; "+r.Str("error")).Set("next_steps", list))
 		}
 	}
+	if steps := argSteps(tool, raw, ae); len(steps) > 0 {
+		o.Set("next_steps", steps)
+	}
 	return result(o)
+}
+
+// givenArgs is a copy of the arguments a call gives, empty when they are no
+// JSON object.
+func givenArgs(raw json.RawMessage) *jsonx.Obj {
+	if v, err := jsonx.Decode(raw); err == nil {
+		if o, ok := v.(*jsonx.Obj); ok {
+			return o.Clone()
+		}
+	}
+	return jsonx.New()
 }
 
 // prop is the part of an argument's schema a step needs.
@@ -77,12 +105,7 @@ func readSchema(schema any) inputSchema {
 func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 	in := readSchema(tool.InputSchema)
 	props, required := in.Properties, in.Required
-	given := jsonx.New()
-	if v, err := jsonx.Decode(raw); err == nil {
-		if o, ok := v.(*jsonx.Obj); ok {
-			given = o.Clone()
-		}
-	}
+	given := givenArgs(raw)
 	render := func(o *jsonx.Obj) string {
 		kv := make([]any, 0, 2*o.Len())
 		for _, k := range o.Keys() {
@@ -93,39 +116,8 @@ func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 	}
 	switch {
 	case len(e.unknown) > 0:
-		valid := e.valid
-		if valid == nil {
-			valid = slices.Sorted(maps.Keys(props))
-		}
-		var renamed, dropped []string
-		for _, u := range e.unknown {
-			v := given.Pop(u)
-			if tool.Name == "queue" && linkArgStep(given, u, v) {
-				renamed = append(renamed, strconv.Quote(u)+" goes inside links")
-				continue
-			}
-			if u == "by" && slices.Contains(valid, "doc_id") {
-				renamed = append(renamed, `"by" is not needed: doc_id takes a doc_id, title or vault path as it is`)
-				continue
-			}
-			if to := meantArg(u, valid, given.Has); to != "" {
-				if s, isStr := v.(string); isStr && props[to].takes("array") && !props[to].takes("string") {
-					v = []any{s}
-				}
-				given.Set(to, v)
-				renamed = append(renamed, strconv.Quote(u)+" is "+strconv.Quote(to))
-				continue
-			}
-			dropped = append(dropped, u)
-		}
-		var notes []string
-		if len(renamed) > 0 {
-			notes = append(notes, strings.Join(renamed, ", "))
-		}
-		if len(dropped) > 0 {
-			notes = append(notes, fmt.Sprintf("without %s", pystr.Quoted(dropped)))
-		}
-		return []string{render(given) + ": " + strings.Join(notes, "; ")}
+		notes := fixUnknown(tool, given, e)
+		return []string{render(given) + ": " + notes}
 	case e.arg == "":
 		return []string{tool.Name + "(...) with the arguments as one JSON object"}
 	case e.arg == "items":
@@ -160,6 +152,45 @@ func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 		step += ", or without it for the default"
 	}
 	return []string{step}
+}
+
+// fixUnknown renames each unknown argument e names in given to the one it
+// meant, or leaves it out, and says what it did.
+func fixUnknown(tool *mcp.Tool, given *jsonx.Obj, e argError) string {
+	props := readSchema(tool.InputSchema).Properties
+	valid := e.valid
+	if valid == nil {
+		valid = slices.Sorted(maps.Keys(props))
+	}
+	var renamed, dropped []string
+	for _, u := range e.unknown {
+		v := given.Pop(u)
+		if tool.Name == "queue" && linkArgStep(given, u, v) {
+			renamed = append(renamed, strconv.Quote(u)+" goes inside links")
+			continue
+		}
+		if u == "by" && slices.Contains(valid, "doc_id") {
+			renamed = append(renamed, `"by" is not needed: doc_id takes a doc_id, title or vault path as it is`)
+			continue
+		}
+		if to := meantArg(u, valid, given.Has); to != "" {
+			if s, isStr := v.(string); isStr && props[to].takes("array") && !props[to].takes("string") {
+				v = []any{s}
+			}
+			given.Set(to, v)
+			renamed = append(renamed, strconv.Quote(u)+" is "+strconv.Quote(to))
+			continue
+		}
+		dropped = append(dropped, u)
+	}
+	var notes []string
+	if len(renamed) > 0 {
+		notes = append(notes, strings.Join(renamed, ", "))
+	}
+	if len(dropped) > 0 {
+		notes = append(notes, fmt.Sprintf("without %s", pystr.Quoted(dropped)))
+	}
+	return strings.Join(notes, "; ")
 }
 
 // findFilters are find's arguments that narrow by a doc field, which agents

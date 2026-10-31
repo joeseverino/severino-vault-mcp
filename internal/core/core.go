@@ -742,7 +742,48 @@ type WriteDocArgs struct {
 	OldText           string
 	NewText           *string
 	IncludeRestricted bool
+	NoBody            bool // the call gives no body; create needs one
 	New               write.Changes
+}
+
+// CreateRefusal is the refusal write_doc's create of a gets, every problem
+// with it at once and the one call that fixes them all, or nil when the
+// create would go through. It writes nothing.
+func CreateRefusal(v *Vault, a WriteDocArgs) *jsonx.Obj {
+	if f := v.Unreadable(); f != nil {
+		return f
+	}
+	if v.Profile == nil {
+		return failNext("vault "+strconv.Quote(v.Name)+" has no schema profile", noProfile)
+	}
+	return v.createRefusal(a, true)
+}
+
+// createRefusal is CreateRefusal for a vault known readable, with a profile.
+// Unless always, it checks the create the way the write does only when a
+// problem of its own, or a missing path or body, refuses it before the write
+// is tried, since the write runs the same checks.
+func (v *Vault) createRefusal(a WriteDocArgs, always bool) *jsonx.Obj {
+	var errs []string
+	if a.OldText != "" || a.NewText != nil {
+		errs = append(errs, `old_text and new_text only apply to mode "replace_text"`)
+	}
+	if a.Heading != nil {
+		errs = append(errs, `heading only applies to the section modes; mode "replace_section" edits an existing doc`)
+	}
+	if !always && len(errs) == 0 && a.RelativePath != "" && !a.NoBody {
+		return nil
+	}
+	var body *string
+	if !a.NoBody {
+		body = &a.Body
+	}
+	errs = append(write.CreateProblems(v.Loader, a.RelativePath, body, a.New.Set("doc_id", a.DocID), v.Profile), errs...)
+	if len(errs) == 0 {
+		return nil
+	}
+	msg := strings.Join(errs, "; ")
+	return failNext(msg, v.createFix(a, msg)...)
 }
 
 // WriteDoc creates a registered doc, edits one section of its body, or
@@ -761,24 +802,12 @@ func WriteDoc(v *Vault, a WriteDocArgs) *jsonx.Obj {
 	}
 	switch a.Mode {
 	case "create":
-		if a.RelativePath == "" {
-			name := a.New.Str("title")
-			if name == "" {
-				name = "Doc Title"
-			}
-			return failNext(`mode "create" requires relative_path`, v.writable(name+".md"))
-		}
-		if a.OldText != "" || a.NewText != nil {
-			return failNext(`old_text and new_text only apply to mode "replace_text"`,
-				Call("write_doc", "mode", "create", "relative_path", a.RelativePath)+" without them")
-		}
-		if a.Heading != nil {
-			return failNext("heading only applies to the section modes",
-				Call("write_doc", "mode", "create", "relative_path", a.RelativePath)+" without heading",
-				Call("write_doc", "mode", "replace_section", "relative_path", a.RelativePath, "heading", heading)+" to edit an existing doc")
+		if f := v.createRefusal(a, false); f != nil {
+			return f
 		}
 		c := a.New.Set("doc_id", a.DocID)
-		return guide(write.CreateDoc(v.Loader, a.RelativePath, a.Body, c, v.Profile), v.createSteps(a.RelativePath, c))
+		r := write.CreateDoc(v.Loader, a.RelativePath, a.Body, c, v.Profile)
+		return guide(r, func(msg string) []string { return v.createFix(a, msg) })
 	case "replace_section", "append_section", "delete_section", "replace_text":
 	default:
 		return failNext(fmt.Sprintf("unknown mode %q; one of %s", a.Mode, strings.Join(WriteDocModes, ", ")),

@@ -118,16 +118,17 @@ func docIDNeeded(p *schema.Profile, idx *vault.Index, docType string) string {
 }
 
 // createProblems is every problem with a create from c of the block fm at
-// rel, in one list, so a refusal names them all at once: the fields it needs
-// that c leaves empty (needs leads that problem), what a doc_id starts with
-// when it has none, and checkNew's problems with the fields c gives. The
-// profile's own report of an absent field, and the placement rules a missing
-// doc_type would trip, are left to the first problem.
-func createProblems(needs string, c Changes, fm *jsonx.Obj, rel, archive string, p *schema.Profile, idx *vault.Index) []string {
+// rel, in one list, so a refusal names them all at once: the arguments
+// (lacking) and fields it needs that c leaves empty (needs leads that
+// problem), what a doc_id starts with when it has none, and checkNew's
+// problems with the fields c gives. The profile's own report of an absent
+// field, and the placement rules a missing doc_type would trip, are left to
+// the first problem.
+func createProblems(needs string, lacking []string, c Changes, fm *jsonx.Obj, rel, archive string, p *schema.Profile, idx *vault.Index) []string {
 	absent := absentForCreate(c, archive)
 	var errs, covered []string
-	if len(absent) > 0 {
-		errs = append(errs, needs+strings.Join(absent, ", "))
+	if all := append(slices.Clone(lacking), absent...); len(all) > 0 {
+		errs = append(errs, needs+strings.Join(all, ", "))
 	}
 	for _, name := range absent {
 		covered = append(covered, schema.Field{Required: true}.Validate(name, nil)...)
@@ -196,7 +197,7 @@ func newFrontmatter(c Changes, p *schema.Profile) *jsonx.Obj {
 			fm.Set(name, list(name))
 		}
 	}
-	for _, name := range c.names() {
+	for _, name := range c.Names() {
 		if fm.Has(name) || (task && name == "last_reviewed") {
 			continue
 		}
@@ -246,8 +247,8 @@ func held(idx *vault.Index, f schema.Field, values []string, self string) string
 // in place. Every field p declares can be set; an immutable one only while
 // unset.
 func SetFrontmatter(l *vault.Loader, relativePath string, c Changes, p *schema.Profile) *jsonx.Obj {
-	if msg := c.undeclared(p); msg != "" {
-		return jsonx.Fail(msg)
+	if errs := c.undeclared(p); len(errs) > 0 {
+		return jsonx.Fail(strings.Join(errs, "; "))
 	}
 	v, full, rel, archive, perr := indexedPath(l, relativePath)
 	if perr != nil {
@@ -255,7 +256,7 @@ func SetFrontmatter(l *vault.Loader, relativePath string, c Changes, p *schema.P
 	}
 	defer v.Close()
 	var idx *vault.Index
-	if slices.ContainsFunc(c.names(), func(name string) bool {
+	if slices.ContainsFunc(c.Names(), func(name string) bool {
 		f, _ := p.Field(name)
 		return f.Unique || f.DocRef || name == schema.ProjectsField
 	}) {
@@ -299,7 +300,7 @@ func applyChanges(text, rel, archive string, c Changes, p *schema.Profile, idx *
 		fm.Set(name, value)
 		changed = append(changed, name)
 	}
-	for _, name := range c.names() {
+	for _, name := range c.Names() {
 		f, _ := p.Field(name)
 		cur, _ := fm.Get(name)
 		switch {
@@ -388,7 +389,7 @@ func unsetFields(fm *jsonx.Obj, c Changes, p *schema.Profile, archive string) (r
 		switch {
 		case slices.Contains(required, name):
 			return nil, fmt.Sprintf("%s is required by this doc; it cannot be unset", name)
-		case slices.Contains(c.names(), name):
+		case slices.Contains(c.Names(), name):
 			return nil, fmt.Sprintf("%s is both set and unset in one call", name)
 		case !fm.Has(name):
 			continue
@@ -421,8 +422,8 @@ func createBlock(text, rel, archive string, c Changes, p *schema.Profile, idx *v
 		return text, jsonx.Fail("file already starts with `---` (existing frontmatter); update it instead of adding a block.")
 	}
 	fm := newFrontmatter(c, p)
-	errs := createProblems("no frontmatter yet; creating one needs ", c, fm, rel, archive, p, idx)
-	if slices.ContainsFunc(c.names(), func(name string) bool { return len(c.Lists[name].Remove) > 0 }) {
+	errs := createProblems("no frontmatter yet; creating one needs ", nil, c, fm, rel, archive, p, idx)
+	if slices.ContainsFunc(c.Names(), func(name string) bool { return len(c.Lists[name].Remove) > 0 }) {
 		errs = append(errs, "no frontmatter yet; remove_* lists only apply to an update")
 	}
 	if len(c.Unset) > 0 {

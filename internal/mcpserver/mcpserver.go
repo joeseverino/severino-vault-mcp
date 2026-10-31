@@ -125,7 +125,7 @@ func newServer(reg *vaults.Registry, log io.Writer, bin *binaryWatch) *mcp.Serve
 			taken[tool.Name] = true
 			p := p
 			t := *tool
-			addTool(s, &t, nil, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			addTool(s, &t, argRules{}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return p.Call(ctx, t.Name, req.Params.Arguments)
 			})
 		}
@@ -184,20 +184,25 @@ func (h *handlers) fields() []schema.Field {
 // how each derives them from a field list.
 var scoped = map[string]func([]schema.Field) []write.Arg{"set_frontmatter": setArgs, "write_doc": createArgs}
 
-// scope narrows a frontmatter tool's arguments to the ones its call's vault
-// takes: every argument but the frontmatter ones, and that vault's profile's
-// frontmatter ones. nil for a tool whose arguments are the same everywhere.
-func (h *handlers) scope(t coreTool) argScope {
+// rules are a core tool's checks beyond its schema: a frontmatter tool's
+// arguments narrowed to the ones its call's vault takes (every argument but
+// the frontmatter ones, and that vault's profile's frontmatter ones), and
+// write_doc's create refusal.
+func (h *handlers) rules(t coreTool) argRules {
+	var r argRules
+	if t.name == "write_doc" {
+		r.refusal = h.createRefusal
+	}
 	derive, ok := scoped[t.name]
 	if !ok {
-		return nil
+		return r
 	}
 	declared, _ := declaredArgs(t.input)
 	every := map[string]bool{}
 	for _, a := range derive(h.fields()) {
 		every[a.Key] = true
 	}
-	return func(raw json.RawMessage) ([]string, string) {
+	r.scope = func(raw json.RawMessage) ([]string, string) {
 		var args struct {
 			Vault *string `json:"vault"`
 		}
@@ -221,6 +226,7 @@ func (h *handlers) scope(t coreTool) argScope {
 		slices.Sort(valid)
 		return valid, name
 	}
+	return r
 }
 
 // vault is the vault a call names, or nil with the refusal recorded on p.
@@ -239,14 +245,14 @@ func (h *handlers) vault(p *params) *core.Vault {
 func (h *handlers) add(s *mcp.Server, t coreTool) {
 	tool := &mcp.Tool{Name: t.name, Description: t.desc, InputSchema: t.input, Annotations: annotations[t.name],
 		OutputSchema: outputSchemas[t.name], Meta: toolMeta[t.name]}
-	addTool(s, tool, h.scope(t), func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	addTool(s, tool, h.rules(t), func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		p, err := parseParams(req.Params.Arguments)
 		if err != nil {
-			return argFailure(tool, req.Params.Arguments, err), nil
+			return argFailure(tool, req.Params.Arguments, err, nil), nil
 		}
 		o, err := t.run(p)
 		if err != nil {
-			return argFailure(tool, req.Params.Arguments, err), nil
+			return argFailure(tool, req.Params.Arguments, err, nil), nil
 		}
 		if w := h.bin.takeWarning(); w != "" {
 			o.Set("warning", w)

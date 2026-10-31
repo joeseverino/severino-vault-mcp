@@ -50,28 +50,47 @@ func (h *handlers) writeDoc(fields []schema.Field) coreTool {
 		"include_restricted", boolean("Edit a restricted doc."),
 	).Merge(frontmatterProps(fargs)), nil)
 	return coreTool{"write_doc", descWriteDoc, input, func(p *params) (*jsonx.Obj, error) {
-		v := h.vault(p)
-		mode := p.choice("mode", core.WriteDocModes, "create")
-		body := p.str("body")
-		if mode != "delete_section" && mode != "replace_text" {
-			body = p.required("body")
-		}
-		w := core.WriteDocArgs{
-			Mode:              mode,
-			Body:              body,
-			RelativePath:      p.str("relative_path"),
-			DocID:             p.str("doc_id"),
-			Heading:           p.opt("heading"),
-			OldText:           p.str("old_text"),
-			NewText:           p.opt("new_text"),
-			New:               readChanges(p, fargs),
-			IncludeRestricted: p.boolean("include_restricted"),
-		}
+		v, w := writeDocArgs(h, p, fargs)
 		if p.err != nil {
 			return nil, p.err
 		}
 		return core.WriteDoc(v, w), nil
 	}}
+}
+
+// writeDocArgs reads write_doc's arguments. A create's missing body is one
+// of the problems its refusal lists, so only the section modes refuse it here.
+func writeDocArgs(h *handlers, p *params, fargs []write.Arg) (*core.Vault, core.WriteDocArgs) {
+	v := h.vault(p)
+	mode := p.choice("mode", core.WriteDocModes, "create")
+	body := p.str("body")
+	if mode != "create" && mode != "delete_section" && mode != "replace_text" {
+		body = p.required("body")
+	}
+	return v, core.WriteDocArgs{
+		Mode:              mode,
+		Body:              body,
+		NoBody:            mode == "create" && !p.given("body"),
+		RelativePath:      p.str("relative_path"),
+		DocID:             p.str("doc_id"),
+		Heading:           p.opt("heading"),
+		OldText:           p.str("old_text"),
+		NewText:           p.opt("new_text"),
+		New:               readChanges(p, fargs),
+		IncludeRestricted: p.boolean("include_restricted"),
+	}
+}
+
+// createRefusal is the refusal a write_doc create of args, a call with its
+// unknown arguments renamed or left out, would get; nil for another mode, a
+// call whose arguments are refused, or a create that would go through.
+func (h *handlers) createRefusal(args *jsonx.Obj) *jsonx.Obj {
+	p := &params{o: args}
+	v, w := writeDocArgs(h, p, createArgs(h.fields()))
+	if p.err != nil || w.Mode != "create" {
+		return nil
+	}
+	return core.CreateRefusal(v, w)
 }
 
 // frontmatterProps are the input properties of frontmatter arguments.

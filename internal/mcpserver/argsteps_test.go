@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,7 +35,8 @@ func TestUnknownArgumentsNameTheArgumentMeant(t *testing.T) {
 		args c
 		step string
 	}{
-		{"write_doc", c{"relative_path": "03 Runbooks/New.md", "content": "x"}, `write_doc(relative_path="03 Runbooks/New.md", body="x"): "content" is "body"`},
+		{"write_doc", c{"mode": "append_section", "doc_id": "rb-backup-ops", "heading": "Goal", "content": "x"},
+			`write_doc(doc_id="rb-backup-ops", heading="Goal", mode="append_section", body="x"): "content" is "body"`},
 		{"write_doc", c{"operation": "replace_section", "doc_id": "rb-backup-ops", "heading": "Goal", "body": "x"},
 			`write_doc(body="x", doc_id="rb-backup-ops", heading="Goal", mode="replace_section"): "operation" is "mode"`},
 		{"read_doc", c{"slug": "rb-backup-ops"}, `read_doc(doc_id="rb-backup-ops"): "slug" is "doc_id"`},
@@ -110,6 +112,78 @@ func TestFindByAFilterNamesTheFilterInEveryVault(t *testing.T) {
 		want := `find(query="wiki", vault="` + vault + `", system="wiki") to keep docs whose system matches`
 		if steps, _ := r.Get("next_steps"); !isErr || !strings.HasPrefix(firstStep(steps), want) {
 			t.Errorf("%s: want a step starting %s\n%s", vault, want, jsonx.Compact(r))
+		}
+	}
+}
+
+// stepCall reads the tool call a step starts with: its tool and its
+// arguments, each value as JSON.
+func stepCall(t *testing.T, step string) (string, map[string]any) {
+	t.Helper()
+	tool, rest, ok := strings.Cut(step, "(")
+	args := map[string]any{}
+	for ok && !strings.HasPrefix(rest, ")") {
+		var key string
+		key, rest, ok = strings.Cut(rest, "=")
+		dec := json.NewDecoder(strings.NewReader(rest))
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		args[key] = v
+		rest = strings.TrimPrefix(rest[dec.InputOffset():], ", ")
+	}
+	if !ok {
+		t.Fatalf("no call in %s", step)
+	}
+	return tool, args
+}
+
+// A refused create names every problem with it at once, with one call that
+// fixes them all: that call, with each "..." filled in as the error says
+// and the same body, goes through. Each case is a create an agent made.
+func TestARefusedCreateNamesEveryProblemAndOneCallThatFixesThem(t *testing.T) {
+	type c = map[string]any
+	fill := map[string]any{"title": "Rotate Example Token", "doc_type": "runbook", "system": "homelab", "status": "draft",
+		"doc_id": "rb-rotate-example-token", "body": "## Steps\n"}
+	for _, tc := range []struct {
+		args     c
+		problems []string
+	}{
+		// An unknown argument, no path, three needed fields, a doc_id
+		// without a prefix and a status the profile lacks.
+		{c{"content": "## Steps\n", "doc_id": "rotate-token", "status": "bogus"}, []string{`unknown arguments "content"`,
+			"creating a doc needs relative_path, title, doc_type, system", `doc_id "rotate-token" must start with`, `status "bogus" not in`}},
+		// A path outside the indexed folders, a field another vault declares.
+		{c{"body": "## Steps\n", "relative_path": "Elsewhere/Rotate Example Token.md", "title": "Rotate Example Token", "doc_type": "runbook", "course": "CS1"},
+			[]string{`unknown arguments "course" for vault "labs"`, "relative_path must be a .md file under the indexed dirs", "creating a doc needs doc_id, system"}},
+		// No body, and a heading only a section mode takes.
+		{c{"relative_path": "03 Runbooks/Rotate Example Token.md", "doc_id": "rb-rotate-example-token", "title": "Rotate Example Token",
+			"doc_type": "runbook", "system": "homelab", "heading": "Steps"}, []string{"creating a doc needs body", "heading only applies to the section modes"}},
+	} {
+		s, _ := bothVaults(t)
+		r, isErr := call(t, s, "write_doc", tc.args)
+		for _, want := range tc.problems {
+			if !isErr || !strings.Contains(r.Str("error"), want) {
+				t.Errorf("%v: want %q in the one refusal\n%s", tc.args, want, jsonx.Compact(r))
+			}
+		}
+		steps, _ := r.Get("next_steps")
+		tool, fixed := stepCall(t, firstStep(steps))
+		for k, v := range fixed {
+			switch str, _ := v.(string); {
+			case !strings.Contains(str, "..."):
+			case k == "relative_path":
+				fixed[k] = strings.ReplaceAll(str, "...", "Rotate Example Token.md")
+			default:
+				fixed[k] = fill[k]
+			}
+		}
+		if _, ok := fixed["body"]; !ok {
+			fixed["body"] = fill["body"]
+		}
+		if r, _ := call(t, s, tool, fixed); !r.Bool("ok") {
+			t.Errorf("%v: the step's call, filled in, is refused: %v\n%s", tc.args, fixed, jsonx.Compact(r))
 		}
 	}
 }

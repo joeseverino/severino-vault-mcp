@@ -4,11 +4,13 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/fsx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/sections"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
@@ -177,44 +179,143 @@ func (v *Vault) setSteps(rel, docID string) func(string) []string {
 	}
 }
 
-// createSteps recovers a refused write_doc create of c at rel.
+// createSteps recovers a refused create of c at rel.
 func (v *Vault) createSteps(rel string, c write.Changes) func(string) []string {
-	docID := c.Str("doc_id")
-	return func(msg string) []string {
-		switch {
-		case v.outsideWritable(rel):
-			return []string{v.writable(rel)}
-		case v.exists(rel):
-			ref := rel
-			if d, _, _ := resolveDoc(v.Loader.Index(false), rel); d != nil {
-				ref = d.DocID
-			}
-			return []string{
-				Call("read_doc", "doc_id", ref, "fields", []string{"outline"}) + " to see its sections",
-				Call("write_doc", "mode", "replace_section", "relative_path", rel) + " with heading and body to edit one",
-			}
-		case strings.Contains(msg, write.DocIDNeeded):
-			return []string{v.withDocID(rel, c)}
-		case strings.Contains(msg, "already exists at"):
-			return []string{Call("read_doc", "doc_id", docID) + " to see the doc holding that id, then pick another doc_id"}
-		case strings.Contains(msg, "names no project folder"):
-			return []string{Call("write_doc", "mode", "create", "relative_path", rel) + " with " + schema.ProjectsField + " naming a folder the error lists, or `backlog`"}
-		}
-		return []string{Call("write_doc", "mode", "create", "relative_path", rel) + " again with what the error names fixed"}
-	}
+	a := WriteDocArgs{Mode: "create", RelativePath: rel, DocID: c.Str("doc_id"), New: c}
+	return func(msg string) []string { return v.createFix(a, msg) }
 }
 
-// withDocID is the step for a create that names no doc_id: the same call
-// with one made of the prefix this vault's docs of c's doc_type use and a
-// slug of the title.
-func (v *Vault) withDocID(rel string, c write.Changes) string {
-	rest := " with the same body and fields, and anything else the error names fixed"
+// createFix recovers a refused create of a, which msg names every problem
+// with. A file already at the path is read and edited. Otherwise it is the
+// one call that fixes them all: the same call with each value msg refuses
+// and each field a create needs set to "...", a doc_id made of the prefix
+// this vault's docs of the doc_type use and a slug of the title, a path in
+// the folder those docs live in, and what a create takes no part of left out.
+func (v *Vault) createFix(a WriteDocArgs, msg string) []string {
+	c := a.New.Set("doc_id", a.DocID)
+	switch {
+	case contended(msg):
+		return []string{Call("write_doc", "mode", "create", "relative_path", a.RelativePath) + " again with the same body and fields" + contendedWhy}
+	case a.RelativePath != "" && !v.outsideWritable(a.RelativePath) && v.exists(a.RelativePath):
+		ref := a.RelativePath
+		if d, _, _ := resolveDoc(v.Loader.Index(false), ref); d != nil {
+			ref = d.DocID
+		}
+		return []string{
+			Call("read_doc", "doc_id", ref, "fields", []string{"outline"}) + " to see its sections",
+			Call("write_doc", "mode", "replace_section", "relative_path", a.RelativePath) + " with heading and body to edit one",
+		}
+	}
+	p, task := v.Profile, c.Str("doc_type") == "task"
+	refused := func(name string, value any) bool {
+		if len(p.Problems(name, value, task)) > 0 {
+			return true
+		}
+		for _, s := range vault.CoerceList(value) {
+			if q := strconv.Quote(s); strings.Contains(msg, name+" "+q) || strings.Contains(msg, name+" entry "+q) {
+				return true
+			}
+		}
+		return false
+	}
+	args := []any{"mode", "create", "relative_path", v.createPath(a.RelativePath, c, msg)}
+	id := a.DocID
+	if id == "" || refused("doc_id", id) {
+		if id = v.suggestID(c); id == a.DocID {
+			id = "..."
+		}
+	}
+	args = append(args, "doc_id", id)
+	needs := []string{"title", "doc_type", "system"}
+	seen := map[string]bool{"doc_id": true}
+	var dropped []string
+	for _, name := range append(slices.Clone(needs), c.Names()...) {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if _, declared := p.Field(name); !declared {
+			dropped = append(dropped, name)
+			continue
+		}
+		value, given := c.Created(name)
+		if !given && !slices.Contains(needs, name) {
+			continue
+		}
+		if !given || refused(name, value) {
+			value = "..."
+		}
+		args = append(args, name, value)
+	}
+	tail := " with the same body"
+	switch {
+	case a.NoBody:
+		args = append(args, "body", "...")
+		tail = ""
+	case strings.HasPrefix(pystr.LStrip(a.Body), "---"):
+		tail = " with the body's `---` block left out"
+	}
+	if a.Heading != nil {
+		dropped = append(dropped, "heading")
+	}
+	if a.OldText != "" || a.NewText != nil {
+		dropped = append(dropped, "old_text", "new_text")
+	}
+	if len(dropped) > 0 {
+		tail += ", without " + pystr.Quoted(dropped)
+	}
+	if slices.ContainsFunc(args, func(x any) bool { s, _ := x.(string); return strings.Contains(s, "...") }) {
+		tail += `; each "..." set as the error says`
+	}
+	steps := []string{Call("write_doc", args...) + tail}
+	if id := a.DocID; id != "" && strings.Contains(msg, "doc_id "+strconv.Quote(id)+" already exists at") {
+		steps = append(steps, Call("read_doc", "doc_id", id)+" to see the doc holding that id")
+	}
+	return steps
+}
+
+// createPath is where a create of c goes: rel, unless msg refuses the place,
+// else the file name in the folder most of this vault's docs of c's
+// doc_type live in, or the first indexed folder.
+func (v *Vault) createPath(rel string, c write.Changes, msg string) string {
+	placed := strings.Contains(msg, "doc lives in a") || strings.Contains(msg, "folder holds only")
+	if rel != "" && !v.outsideWritable(rel) && !placed {
+		return rel
+	}
+	name := path.Base(filepath.ToSlash(rel))
+	if rel == "" || !strings.HasSuffix(name, ".md") {
+		name = "..."
+		if t := pystr.Strip(c.Str("title")); t != "" {
+			name = strings.ReplaceAll(t, "/", "-") + ".md"
+		}
+	}
+	dir := "..."
+	if len(v.Config.IndexedDirs) > 0 {
+		dir = filepath.ToSlash(v.Config.IndexedDirs[0])
+	}
+	counts := map[string]int{}
+	best := 0
+	for _, d := range v.Loader.Index(false).Docs {
+		if d.DocType != c.Str("doc_type") || c.Str("doc_type") == "" {
+			continue
+		}
+		folder := path.Dir(filepath.ToSlash(d.RelativePath))
+		if counts[folder]++; counts[folder] > best {
+			dir, best = folder, counts[folder]
+		}
+	}
+	return path.Join(dir, name)
+}
+
+// suggestID is a doc_id for c: the prefix this vault's docs of its doc_type
+// use and a slug of its title, or "..." when either is unknown.
+func (v *Vault) suggestID(c write.Changes) string {
 	prefix, _, _ := write.DocIDHint(v.Loader.Index(false), v.Profile, c.Str("doc_type"))
 	slug := sections.Slugify(c.Str("title"))
 	if prefix == "" || slug == "" {
-		return Call("write_doc", "mode", "create", "relative_path", rel) + " with a doc_id that starts with a prefix the error lists" + rest
+		return "..."
 	}
-	return Call("write_doc", "mode", "create", "relative_path", rel, "doc_id", prefix+slug) + rest
+	return prefix + slug
 }
 
 // sectionSteps recovers a refused section edit of d.
