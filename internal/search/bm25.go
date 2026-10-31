@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/sections"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 )
@@ -39,55 +40,68 @@ type Hit struct {
 	Score   float64
 }
 
+// unit is one section of a doc, or every part of a heading too long for one
+// section, which the index hard-wraps into parts.
 type unit struct {
-	doc *vault.Doc
+	doc   *vault.Doc
+	parts []*part
+}
+
+// part is one indexed section and its terms by field.
+type part struct {
 	sec *sections.Section
 	tf  [nFields]map[string]int
 	len [nFields]int
 }
 
-func (u *unit) add(f int, text string) {
-	if u.tf[f] == nil {
-		u.tf[f] = map[string]int{}
+func (p *part) add(f int, text string) {
+	if p.tf[f] == nil {
+		p.tf[f] = map[string]int{}
 	}
 	for t := range terms(text) {
-		u.tf[f][t]++
-		u.len[f]++
+		p.tf[f][t]++
+		p.len[f]++
 	}
 }
 
 // units splits docs into section units. A restricted body feeds nothing, so
-// such a doc is one unit of title and metadata.
-func units(docs []*vault.Doc) []*unit {
+// such a doc is one unit of title and metadata. With whole, the parts of a
+// hard-wrapped heading make one unit, except in a work queue note, whose
+// parts are lists of items that each answer a query on their own.
+func units(docs []*vault.Doc, whole bool) []*unit {
 	var out []*unit
 	for _, d := range docs {
 		meta := strings.Join(d.Tags, " ") + " " + d.System + " " + d.DocID
-		base := func(sec *sections.Section) *unit {
-			u := &unit{doc: d, sec: sec}
-			u.add(fTitle, d.Title)
-			u.add(fMeta, meta)
-			return u
+		base := func(sec *sections.Section) *part {
+			p := &part{sec: sec}
+			p.add(fTitle, d.Title)
+			p.add(fMeta, meta)
+			return p
 		}
 		if !Searchable(d) || len(d.Sections) == 0 {
-			u := base(nil)
+			p := base(nil)
 			if Searchable(d) {
-				u.add(fBody, d.Body)
+				p.add(fBody, d.Body)
 			}
-			out = append(out, u)
+			out = append(out, &unit{d, []*part{p}})
 			continue
 		}
 		for i := range d.Sections {
 			sec := &d.Sections[i]
-			u := base(sec)
-			u.add(fHeading, sec.HeadingPath)
+			p := base(sec)
+			p.add(fHeading, sec.HeadingPath)
 			body := sec.Body
 			if sec.Heading != "" && sec.Part <= 1 {
 				// The body opens with its heading line, which the heading field
 				// holds; a hard-wrapped heading's later parts do not repeat it.
 				_, body, _ = strings.Cut(body, "\n")
 			}
-			u.add(fBody, body)
-			out = append(out, u)
+			p.add(fBody, body)
+			if last := len(out) - 1; whole && sec.Part > 1 && d.DocType != schema.QueueDocType && last >= 0 && out[last].doc == d {
+				out[last].parts = append(out[last].parts, p)
+				continue
+			}
+			out = append(out, &unit{d, []*part{p}})
 		}
 	}
 	return out
@@ -97,72 +111,120 @@ func units(docs []*vault.Doc) []*unit {
 // with a positive score once, at its best section, best first: score, then
 // most recently reviewed, then title, descending.
 func Rank(docs []*vault.Doc, query string, limit int) []Hit {
-	return RankTerms(docs, QueryTokens(query), limit)
+	return rank(docs, QueryTokens(query), limit, false)
 }
 
-// RankTerms is Rank over terms already chosen, for a caller whose every
-// word counts, such as a text search, where "not" is part of the query.
+// RankTerms ranks docs for a text search, over terms already chosen, since
+// there every word counts ("not" is part of the query). It differs from Rank
+// in one way: a heading hard-wrapped into parts scores as the one section
+// its author wrote, its parts' terms and lengths summed, so BM25's length
+// normalization weighs a long log of short entries as the one long text it
+// is, never as hundreds of short sections that each get a chance to look
+// dense to a query that lists many common words. The hit points at the part
+// that scores best alone, and the collection statistics (document frequency,
+// average length) count every part, as Rank's do.
 func RankTerms(docs []*vault.Doc, q Set, limit int) []Hit {
+	return rank(docs, q, limit, true)
+}
+
+func rank(docs []*vault.Doc, q Set, limit int, whole bool) []Hit {
 	if len(q) == 0 {
 		return nil
 	}
-	us := units(docs)
+	us := units(docs, whole)
 	if len(us) == 0 {
 		return nil
 	}
 	var avg [nFields]float64
 	df := map[string]int{}
+	n := 0.0
 	for _, u := range us {
-		for f := range nFields {
-			avg[f] += float64(u.len[f])
-		}
-		for t := range q {
+		for _, p := range u.parts {
+			n++
 			for f := range nFields {
-				if u.tf[f][t] > 0 {
-					df[t]++
-					break
+				avg[f] += float64(p.len[f])
+			}
+			for t := range q {
+				for f := range nFields {
+					if p.tf[f][t] > 0 {
+						df[t]++
+						break
+					}
 				}
 			}
 		}
 	}
-	n := float64(len(us))
 	for f := range avg {
 		avg[f] /= n
 	}
-	best := map[*vault.Doc]int{}
-	var hits []Hit
-	for _, u := range us {
+	idf := map[string]float64{}
+	for t := range q {
+		idf[t] = math.Log(1 + (n-float64(df[t])+0.5)/(float64(df[t])+0.5))
+	}
+	score := func(tf func(f int, t string) int, length func(f int) int) float64 {
 		s := 0.0
 		for t := range q {
-			tf := 0.0
+			w := 0.0
 			for f := range nFields {
-				c := u.tf[f][t]
+				c := tf(f, t)
 				if c == 0 {
 					continue
 				}
 				norm := 1.0
 				if avg[f] > 0 {
-					norm = 1 - b + b*float64(u.len[f])/avg[f]
+					norm = 1 - b + b*float64(length(f))/avg[f]
 				}
-				tf += weight[f] * float64(c) / norm
+				w += weight[f] * float64(c) / norm
 			}
-			if tf == 0 {
-				continue
+			if w > 0 {
+				s += idf[t] * w / (k1 + w)
 			}
-			idf := math.Log(1 + (n-float64(df[t])+0.5)/(float64(df[t])+0.5))
-			s += idf * tf / (k1 + tf)
+		}
+		return s
+	}
+	best := map[*vault.Doc]int{}
+	var hits []Hit
+	for _, u := range us {
+		at, top := u.parts[0], 0.0
+		for _, p := range u.parts {
+			if s := score(func(f int, t string) int { return p.tf[f][t] }, func(f int) int { return p.len[f] }); s > top {
+				at, top = p, s
+			}
+		}
+		s := top
+		if len(u.parts) > 1 {
+			first := u.parts[0]
+			s = score(func(f int, t string) int {
+				if f != fBody {
+					return first.tf[f][t]
+				}
+				c := 0
+				for _, p := range u.parts {
+					c += p.tf[f][t]
+				}
+				return c
+			}, func(f int) int {
+				if f != fBody {
+					return first.len[f]
+				}
+				l := 0
+				for _, p := range u.parts {
+					l += p.len[f]
+				}
+				return l
+			})
 		}
 		if s <= 0 {
 			continue
 		}
 		if i, ok := best[u.doc]; ok {
 			if s > hits[i].Score {
-				hits[i].Score, hits[i].Section = s, u.sec
+				hits[i].Score, hits[i].Section = s, at.sec
 			}
 			continue
 		}
 		best[u.doc] = len(hits)
-		hits = append(hits, Hit{u.doc, u.sec, s})
+		hits = append(hits, Hit{u.doc, at.sec, s})
 	}
 	slices.SortStableFunc(hits, func(x, y Hit) int {
 		if c := cmp.Compare(y.Score, x.Score); c != 0 {

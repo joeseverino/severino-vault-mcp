@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/gate"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/search"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/sections"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
@@ -71,5 +72,62 @@ func TestBM25ScoresTheFirstLineOfALaterPart(t *testing.T) {
 	d := doc("log-example", "Example Log", "", gate.Internal, body)
 	if hits := search.Rank([]*vault.Doc{d}, "zebrafish", 5); len(hits) != 1 {
 		t.Fatalf("the word on the later part's first line did not score: %+v", hits)
+	}
+}
+
+func ids(hits []search.Hit) []string {
+	var out []string
+	for _, h := range hits {
+		out = append(out, h.Doc.DocID)
+	}
+	return out
+}
+
+// logDoc is a long append-only log: one heading of filler entries, hard-wrapped
+// into many parts, with entry spliced in among them.
+func logDoc(entry string) *vault.Doc {
+	filler := strings.SplitAfter(longEntries(400), "\n")
+	body := "## Entries\n\n" + strings.Join(filler[:200], "") + entry + "\n" + strings.Join(filler[200:], "")
+	return doc("log-example", "Example Log", "", gate.Internal, body)
+}
+
+// A text search weighs a long log's one heading as the long text it is, so
+// the short runbook a query is about outranks the log's one dense entry,
+// and the log's hit still points at that entry's part.
+func TestATextRankingWeighsAHardWrappedHeadingAsOneSection(t *testing.T) {
+	entry := "- 2026-01-15 · worker · example-repo · rotate the relay password: the relay credentials rotate with the relay password script."
+	log := logDoc(entry)
+	runbook := doc("rb-mail", "Mail", "", gate.Internal,
+		"## Overview\n\nThe mail service.\n\n## Credentials\n\nTo rotate the relay password, run the script; the credentials change with it.\n\n"+longEntries(15))
+	hits := search.RankTerms([]*vault.Doc{log, runbook}, search.Tokenize("rotate relay password credentials"), 5)
+	if len(hits) != 2 || hits[0].Doc != runbook {
+		t.Fatalf("want the runbook above the log, got %v", ids(hits))
+	}
+	if !strings.Contains(hits[1].Section.Body, entry) {
+		t.Fatalf("the log's hit points at %q, not the part holding the entry", hits[1].Section.Slug)
+	}
+}
+
+// A query about the log itself, by its title, still finds the log first.
+func TestATextRankingFindsALogByItsTitle(t *testing.T) {
+	log := logDoc("- 2026-01-15 · worker · example-repo · the example ran.")
+	runbook := doc("rb-mail", "Mail", "", gate.Internal, "## Overview\n\nAn example of the mail log.\n")
+	hits := search.RankTerms([]*vault.Doc{log, runbook}, search.Tokenize("example log"), 5)
+	if len(hits) == 0 || hits[0].Doc != log {
+		t.Fatalf("want the log first, got %v", ids(hits))
+	}
+}
+
+// A work queue's parts are lists of items, so a text search scores each
+// alone: an id finds the long queue holding the item above a short queue
+// that mentions it.
+func TestATextRankingScoresAQueuePartAlone(t *testing.T) {
+	long := logDoc("- [ ] ex-42 is the relay rotation script [id:: ex-42]")
+	long.DocType = schema.QueueDocType
+	short := doc("queue-other", "Other Queue", "", gate.Internal, "## Open\n\n- [ ] follow up on ex-42\n"+longEntries(15))
+	short.DocType = schema.QueueDocType
+	hits := search.RankTerms([]*vault.Doc{long, short}, search.Tokenize("ex-42"), 5)
+	if len(hits) != 2 || hits[0].Doc != long {
+		t.Fatalf("want the queue holding the item first, got %v", ids(hits))
 	}
 }
