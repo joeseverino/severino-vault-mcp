@@ -297,7 +297,7 @@ func (s *queueStore) holders(id string) (ordered, hits []queueProject, item queu
 		}
 		if i := d.body.find(id); i >= 0 {
 			if len(hits) == 0 {
-				item = d.body.items[i].it
+				item = d.body.item(i)
 			}
 			hits = append(hits, p)
 		}
@@ -500,13 +500,28 @@ type queueBody struct {
 
 type bodyItem struct {
 	at int // line index
-	it queue.Item
+	// parsed is the item as its line reads, its body or body link not yet
+	// resolved, which needs the vault index. A field other than those two
+	// may be read here; the item itself is read through queueBody.item.
+	parsed   queue.Item
+	resolved bool
 }
 
 func parseBody(body string, links *noteLinks) *queueBody {
 	b := &queueBody{Body: sections.NewBody(body), links: links}
 	b.scan()
 	return b
+}
+
+// item is the i-th item, its body resolved from its link or its link from
+// its body on first read, so a call that reads one item builds no index for
+// the rest.
+func (b *queueBody) item(i int) queue.Item {
+	if x := &b.items[i]; !x.resolved {
+		b.links.resolve(&x.parsed)
+		x.resolved = true
+	}
+	return b.items[i].parsed
 }
 
 func (b *queueBody) scan() {
@@ -516,8 +531,7 @@ func (b *queueBody) scan() {
 			continue
 		}
 		if it, ok := queue.Parse(l); ok {
-			b.links.resolve(&it)
-			b.items = append(b.items, bodyItem{at: i, it: it})
+			b.items = append(b.items, bodyItem{at: i, parsed: it})
 		} else {
 			b.unparsed = append(b.unparsed, i)
 		}
@@ -586,7 +600,7 @@ func (l *noteLinks) resolve(it *queue.Item) {
 }
 
 func (b *queueBody) find(id string) int {
-	return slices.IndexFunc(b.items, func(x bodyItem) bool { return x.it.ID == id })
+	return slices.IndexFunc(b.items, func(x bodyItem) bool { return x.parsed.ID == id })
 }
 
 // appendTo adds line at the end of the ## section, creating the section at
@@ -1043,9 +1057,9 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 		existing = false
 		// A relaunched worker files its goal again; the item it already
 		// holds for that goal answers instead of a second one.
-		for _, x := range b.items {
-			if a.Agent != "" && x.it.Agent == a.Agent && !queue.Done(x.it.Status) && x.it.Text == pystr.Strip(*a.Text) {
-				item, existing = x.it, true
+		for i, x := range b.items {
+			if a.Agent != "" && x.parsed.Agent == a.Agent && !queue.Done(x.parsed.Status) && x.parsed.Text == pystr.Strip(*a.Text) {
+				item, existing = b.item(i), true
 				return nil
 			}
 		}
@@ -1117,14 +1131,15 @@ func (s *queueStore) target(a QueueArgs) (queueProject, string, *jsonx.Obj) {
 			continue
 		}
 		for _, x := range d.body.items {
-			if x.it.Agent != a.Agent {
+			x := x.parsed
+			if x.Agent != a.Agent {
 				continue
 			}
-			if queue.Done(x.it.Status) {
-				closedID = x.it.ID
+			if queue.Done(x.Status) {
+				closedID = x.ID
 				continue
 			}
-			open = append(open, hit{p, x.it.ID})
+			open = append(open, hit{p, x.ID})
 		}
 	}
 	switch len(open) {
@@ -1161,7 +1176,7 @@ func (s *queueStore) edit(p queueProject, id string, a QueueArgs, fn func(it *qu
 			return failNext(fmt.Sprintf("no item %q in %s", id, p.rel()),
 				qcall("action", "list", "project", p.name, "status", "all", "fields", []string{"id", "status", "text"})+" to see its ids")
 		}
-		it := b.items[i].it
+		it := b.item(i)
 		if a.ID == "" && a.Agent != "" && it.Agent != a.Agent {
 			return failNext(fmt.Sprintf("%s no longer carries agent %q", id, a.Agent), qcall("action", a.Action, "id", id))
 		}
@@ -1466,7 +1481,7 @@ func (s *queueStore) closeMany(a QueueArgs) *jsonx.Obj {
 						qcall("action", "list", "project", p.name, "status", "all", "fields", []string{"id", "status", "text"})+" to see its ids").Set("id", j.id)
 					continue
 				}
-				it := b.items[i].it
+				it := b.item(i)
 				held := holder(it, "")
 				before := queue.Format(it)
 				f := closeItem(&it, j.status, j.resolution, false, nil)
@@ -1647,7 +1662,7 @@ func (s *queueStore) dependents(id string, skip ...queueProject) (ps []queueProj
 		if d.restricted {
 			restricted = append(restricted, p.docID())
 		}
-		if d.readable() && slices.ContainsFunc(d.body.items, func(x bodyItem) bool { return slices.Contains(x.it.BlockedBy, id) }) {
+		if d.readable() && slices.ContainsFunc(d.body.items, func(x bodyItem) bool { return slices.Contains(x.parsed.BlockedBy, id) }) {
 			ps = append(ps, p)
 		}
 	}
@@ -1659,13 +1674,13 @@ func (s *queueStore) dependents(id string, skip ...queueProject) (ps []queueProj
 func rewriteDeps(b *queueBody, from, to string) []string {
 	var changed []string
 	for _, x := range b.items {
-		if slices.Contains(x.it.BlockedBy, from) {
-			changed = append(changed, x.it.ID)
+		if slices.Contains(x.parsed.BlockedBy, from) {
+			changed = append(changed, x.parsed.ID)
 		}
 	}
 	for _, id := range changed {
 		i := b.find(id)
-		it := b.items[i].it
+		it := b.item(i)
 		var next []string
 		for _, ref := range it.BlockedBy {
 			if ref == from {
@@ -1688,7 +1703,7 @@ func closeRefiled(b *queueBody, from, resolution string, rel string) (bool, *jso
 	if i < 0 {
 		return false, failNext(fmt.Sprintf("no item %q in %s", from, rel), qcall("action", "list", "all", true, "contains", from))
 	}
-	it := b.items[i].it
+	it := b.item(i)
 	if queue.Done(it.Status) {
 		if it.Resolution == resolution {
 			return false, nil
@@ -1813,10 +1828,10 @@ func (s *queueStore) merge(a QueueArgs) *jsonx.Obj {
 			if i < 0 {
 				return false, failNext(fmt.Sprintf("no item %q in %s", into, p.rel()), qcall("action", "list", "all", true, "contains", into))
 			}
-			it, source := b.items[i].it, src
+			it, source := b.item(i), src
 			if closeToo {
 				if j := b.find(from); j >= 0 {
-					source = b.items[j].it
+					source = b.item(j)
 				}
 			}
 			if queue.Done(it.Status) {
@@ -1841,7 +1856,7 @@ func (s *queueStore) merge(a QueueArgs) *jsonx.Obj {
 				}
 				changed = changed || closed
 			}
-			merged = b.items[b.find(into)].it
+			merged = b.item(b.find(into))
 			return changed, nil
 		}}
 	}
@@ -1952,11 +1967,12 @@ func (s *queueStore) move(a QueueArgs) *jsonx.Obj {
 		moved = src
 		moved.ID = ""
 		// A retry finds the copy a failed move already filed.
-		for _, x := range b.items {
+		for i := range b.items {
+			x := b.item(i)
 			c := src
-			c.ID = x.it.ID
-			if queue.Format(c) == queue.Format(x.it) {
-				moved = x.it
+			c.ID = x.ID
+			if queue.Format(c) == queue.Format(x) {
+				moved = x
 				break
 			}
 		}
@@ -2233,8 +2249,8 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 		if home {
 			unparsed += len(d.body.unparsed)
 		}
-		for _, x := range d.body.items {
-			it := x.it
+		for i := range d.body.items {
+			it := d.body.item(i)
 			if !home && (it.Kind != "delegated" || !slices.ContainsFunc(origins, func(o string) bool { return strings.EqualFold(o, it.Origin) })) || !keep(it) {
 				continue
 			}
