@@ -454,7 +454,6 @@ var listChanged = []struct {
 }{
 	{func(n *mcp.NotificationSubscriptions) bool { return n.ToolsListChanged }, "notifications/tools/list_changed"},
 	{func(n *mcp.NotificationSubscriptions) bool { return n.PromptsListChanged }, "notifications/prompts/list_changed"},
-	{func(n *mcp.NotificationSubscriptions) bool { return n.ResourcesListChanged }, "notifications/resources/list_changed"},
 }
 
 // adoptedAck is what replaces the acknowledgement of an adopted listen: a

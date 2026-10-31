@@ -125,15 +125,6 @@ func TestEveryCacheableResultIsPrivate(t *testing.T) {
 	if _, err := session.ListTools(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.ListResources(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.ListResourceTemplates(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.ReadResource(ctx, &mcp.ReadResourceParams{URI: "vault://labs/quick-index"}); err != nil {
-		t.Fatal(err)
-	}
 
 	method := map[string]string{}
 	for _, m := range wire.messages(t, "write: ") {
@@ -155,7 +146,7 @@ func TestEveryCacheableResultIsPrivate(t *testing.T) {
 			t.Errorf("%s: cacheScope %q, want \"private\"", name, *res.CacheScope)
 		}
 	}
-	for _, want := range []string{"server/discover", "tools/list", "resources/list", "resources/templates/list", "resources/read"} {
+	for _, want := range []string{"server/discover", "tools/list"} {
 		if !scoped[want] {
 			t.Errorf("%s: its result carries no cacheScope", want)
 		}

@@ -285,8 +285,10 @@ func TestAResumedSessionKeepsTheListenStream(t *testing.T) {
 	}
 	// The rest of the message whose first byte the old process read.
 	send(`"jsonrpc":"2.0","id":8,"method":"tools/list","params":{` + meta + `}}`)
+	// The listen asks for resources too, which this server doesn't serve,
+	// so the stream hears only of the tools.
 	var changed []string
-	for range 3 {
+	for range 2 {
 		m := next()
 		switch {
 		case m["method"] == "notifications/subscriptions/acknowledged":
@@ -305,7 +307,7 @@ func TestAResumedSessionKeepsTheListenStream(t *testing.T) {
 		}
 	}
 	slices.Sort(changed)
-	if !slices.Equal(changed, []string{"notifications/resources/list_changed", "notifications/tools/list_changed"}) {
+	if !slices.Equal(changed, []string{"notifications/tools/list_changed"}) {
 		t.Fatal(changed)
 	}
 	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)

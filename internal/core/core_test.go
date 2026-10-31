@@ -244,19 +244,6 @@ func TestRestrictedBodyStaysGatedPerVault(t *testing.T) {
 	}
 }
 
-func TestResourcesRenderPerVault(t *testing.T) {
-	v := newTwoVaults(t)
-	if !strings.Contains(core.RenderDoc(v.edu, "course-cs6250"), "Routing and BGP") {
-		t.Fatal("edu resource")
-	}
-	if !strings.Contains(core.RenderDoc(v.labs, "course-cs6250"), "Not Found") {
-		t.Fatal("labs resource found an edu doc")
-	}
-	if strings.Contains(core.RenderDoc(v.edu, "res-exam-answers"), "secret body") {
-		t.Fatal("restricted resource leaked")
-	}
-}
-
 func TestSetFrontmatterValidatesAgainstEachVaultsProfile(t *testing.T) {
 	v := newTwoVaults(t)
 	fields := write.With("doc_id", "course-cs6200", "title", "Lecture", "doc_type", "course", "system", "Georgia Tech", "environment", "gatech")
@@ -332,10 +319,6 @@ sensitivity: internal
 		if h.Str("doc_id") == "rb-add-nginx-proxy-host" {
 			t.Fatal("duplicate ranked")
 		}
-	}
-	res := core.RenderDoc(v, "rb-add-nginx-proxy-host")
-	if !strings.Contains(res, "# Duplicate Vault Doc ID") || !strings.Contains(res, "03 Runbooks/Duplicate.md") {
-		t.Fatal(res)
 	}
 }
 
@@ -442,9 +425,16 @@ last_reviewed: 2026-05-01
 tags: [index, mcp, navigation]
 `, "# Example Operations Vault Quick Index\n\n| Intent | Command | Doc |\n|---|---|---|\n"+
 		"| Check AdGuard Home container status | `ssh docker.internal.example 'cd /opt/apps/adguard && docker compose ps'` | [[AdGuard Home Setup]] |\n")
-	r := find(tk.Vault(root), "how do i check the status of the adguard home container?")
+	v := tk.Vault(root)
+	q := "how do i check the status of the adguard home container?"
+	r := find(v, q)
 	if tk.Get(r, "hits.0.doc_id") != "infra-adguard-home" || tk.Get(r, "recommended.target_doc_id") != "infra-adguard-home" || !strings.Contains(tk.Get(r, "recommended.command").(string), "docker compose ps") {
 		t.Fatal(jsonx.Compact(r))
+	}
+	// The recommendation's source is a doc read_doc reads.
+	src, _ := tk.Get(findFull(v, q, "relevance"), "recommended.source_doc_id").(string)
+	if qi := core.ReadDoc(v, src, core.ReadArgs{}); !strings.Contains(qi.Str("body"), "Check AdGuard Home container status") {
+		t.Fatalf("source %q: %s", src, jsonx.Compact(qi))
 	}
 }
 
@@ -592,19 +582,11 @@ func TestReadDocMissingDocGuidesDiscovery(t *testing.T) {
 	}
 }
 
-func TestQuickIndexAndDocResources(t *testing.T) {
-	v := tk.Vault(tk.FakeVault(t))
-	if qi := core.RenderDoc(v, core.QuickIndexDocID); !strings.Contains(qi, "# Example Operations Vault Quick Index") || !strings.Contains(qi, "rb-add-nginx-proxy-host") {
-		t.Fatal(qi)
-	}
-	if d := core.RenderDoc(v, "rb-add-nginx-proxy-host"); !strings.Contains(d, "## Goal") || !strings.Contains(d, "Expose an internal service") {
-		t.Fatal(d)
-	}
-	if d := core.RenderDoc(v, "infra-local-pki"); !strings.Contains(d, "restricted") || !strings.Contains(d, "infra-local-pki") || strings.Contains(d, "CA private key lives offline") {
-		t.Fatal(d)
-	}
-	if d := core.RenderDoc(v, "rb-does-not-exist"); !strings.Contains(d, "# Vault Doc Not Found") || !strings.Contains(d, "rb-does-not-exist") {
-		t.Fatal(d)
+// read_doc is the way to the Quick Index: by its doc_id, like any doc.
+func TestReadDocReadsTheQuickIndexByDocID(t *testing.T) {
+	r := core.ReadDoc(tk.Vault(tk.FakeVault(t)), core.QuickIndexDocID, core.ReadArgs{})
+	if !r.Bool("body_released") || !strings.Contains(r.Str("body"), "# Example Operations Vault Quick Index") || !strings.Contains(r.Str("body"), "rb-add-nginx-proxy-host") {
+		t.Fatal(jsonx.Compact(r))
 	}
 }
 
@@ -848,10 +830,10 @@ func repoRoot(t *testing.T) string {
 
 func TestSampleVaultIsReproducible(t *testing.T) {
 	v := tk.Vault(filepath.Join(repoRoot(t), "examples", "sample-vault"))
-	if qi := core.RenderDoc(v, core.QuickIndexDocID); !strings.Contains(qi, "Example Operations Vault Quick Index") || !strings.Contains(qi, "rb-generate-internal-cert") {
+	if qi := core.ReadDoc(v, core.QuickIndexDocID, core.ReadArgs{}).Str("body"); !strings.Contains(qi, "Example Operations Vault Quick Index") || !strings.Contains(qi, "rb-generate-internal-cert") {
 		t.Fatal(qi)
 	}
-	if d := core.RenderDoc(v, "rb-generate-internal-cert"); !strings.Contains(d, "## Commands") || !strings.Contains(d, "./cert-gen <service>.internal.example") {
+	if d := core.ReadDoc(v, "rb-generate-internal-cert", core.ReadArgs{}).Str("body"); !strings.Contains(d, "## Commands") || !strings.Contains(d, "./cert-gen <service>.internal.example") {
 		t.Fatal(d)
 	}
 	if tk.Get(find(v, "generate internal certificate"), "hits.0.doc_id") != "rb-generate-internal-cert" {

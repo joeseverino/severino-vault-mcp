@@ -34,11 +34,12 @@ mise run check
 
 In an MCP client, verify:
 
-- `vault://labs/quick-index` is visible.
-- `vault://labs/doc/rb-generate-internal-cert` returns the sample certificate runbook.
+- The server advertises tools only.
+- `read_doc("report-playbook-mcp-index")` returns the Quick Index.
+- `read_doc("rb-generate-internal-cert")` returns the sample certificate runbook.
 - `find("generate internal certificate")` ranks
   `rb-generate-internal-cert` first.
-- `vault://labs/doc/infra-offline-ca` withholds the body by default.
+- `read_doc("infra-offline-ca")` withholds the body by default.
 - `read_doc("infra-offline-ca", include_restricted=True)` still requires
   a Touch ID approval through 1Password.
 

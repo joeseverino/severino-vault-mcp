@@ -116,7 +116,7 @@ sensitivity: internal
 
 | Field | Purpose |
 |---|---|
-| `doc_id` | Stable identifier for `read_doc`, `vault://{vault}/doc/{doc_id}`, aliases and related refs. Immutable. |
+| `doc_id` | Stable identifier for `read_doc`, aliases and related refs. Immutable. |
 | `title` | Label in search and read responses. |
 | `doc_type` | Validated against the vault's profile. |
 | `system` | The system or service the doc covers (`find(system=...)` filters on it). |
@@ -133,12 +133,10 @@ search, direct reads return every conflicting path, and `doctor` reports them.
 
 ## Tools
 
-| Surface | Purpose |
+| Tool | Purpose |
 |---|---|
-| `vault://{vault}/quick-index` | The vault's navigation hub (`doc_id: report-playbook-mcp-index`). |
-| `vault://{vault}/doc/{doc_id}` | One doc body, subject to sensitivity. |
 | `find` | `by`: `relevance` (ranked sections plus Quick Index hints) or `text` (several words match docs holding any of them, ranked by BM25 relevance to all of them, a partial hit naming its `missing_words`; one token or a regex goes to ripgrep; zero hits fall back to relevance; restricted never searched). `system` and `project` filter either mode by a case-insensitive substring of the `system` field or a `related_projects` entry; a filtered search skips the Quick Index hints. |
-| `read_doc` | One doc or one section, by `doc_id` or alias, with sensitivity enforced. |
+| `read_doc` | One doc or one section, by `doc_id` or alias, with sensitivity enforced; the Quick Index, the vault's navigation hub, is `report-playbook-mcp-index`. |
 | `set_frontmatter` | Create or update frontmatter, validated against the vault's profile. |
 | `write_doc` | Create a registered doc, or edit one section of its body, validated against the vault's profile. |
 | `move_doc` | Move or rename a registered doc, keeping its frontmatter; a file name another note has is refused. |

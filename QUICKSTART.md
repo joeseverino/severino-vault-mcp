@@ -70,16 +70,16 @@ claude mcp add \
 Then ask your MCP client to verify:
 
 ```text
-Use the severino-vault-mcp MCP. Read vault://labs/quick-index and tell me the first demo workflow.
+Use the severino-vault-mcp MCP. Read the Quick Index (read_doc "report-playbook-mcp-index") and tell me the first demo workflow.
 ```
 
 Expected behavior:
 
-- The client can see `vault://labs/quick-index`.
-- The client can read `vault://labs/doc/rb-generate-internal-cert`.
+- `read_doc("report-playbook-mcp-index")` returns the Quick Index.
+- `read_doc("rb-generate-internal-cert")` returns the certificate runbook.
 - `find("generate internal certificate")` returns
   `rb-generate-internal-cert`.
-- `vault://labs/doc/infra-offline-ca` withholds the body because it is
+- `read_doc("infra-offline-ca")` withholds the body because it is
   `restricted`.
 
 Validate the sample vault from another terminal:
@@ -183,16 +183,12 @@ For best results, create:
 - Deliberate `sensitivity` values: `public`, `internal`, `sensitive`, or
   `restricted`.
 
-The Quick Index backs:
+The Quick Index is `report-playbook-mcp-index`, and `read_doc` reads it
+and every other doc by its doc_id:
 
 ```text
-vault://labs/quick-index
-```
-
-Known docs can be read through:
-
-```text
-vault://labs/doc/{doc_id}
+read_doc("report-playbook-mcp-index")
+read_doc("<doc_id>")
 ```
 
 ## 7. Optional: Install From The Clone

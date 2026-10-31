@@ -189,8 +189,9 @@ inline limit; only a whole body asked for with `fields=["body"]` can pass it.
 
 How an agent should use them (find before prose, answer in the doc's words,
 the sensitivity rules, writes) is the `vault` skill, `skills/vault/SKILL.md`;
-the server's instructions point to it. Resources are
-`vault://{vault}/quick-index` and `vault://{vault}/doc/{doc_id}`.
+the server's instructions point to it. The server serves tools only;
+`read_doc` reads the Quick Index (`report-playbook-mcp-index`) and every
+other doc by its doc_id.
 
 ## CLI
 

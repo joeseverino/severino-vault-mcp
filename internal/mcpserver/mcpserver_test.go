@@ -239,19 +239,26 @@ func TestToolCallsRouteAndValidate(t *testing.T) {
 	}
 }
 
-func TestResourcesResolvePerVault(t *testing.T) {
+// The server serves tools only: read_doc reads the Quick Index and every doc,
+// so it advertises no resources and a client opens no resource listen.
+func TestTheServerAdvertisesNoResources(t *testing.T) {
 	reg, _ := labsOnly(t)
-	s := connect(t, reg)
-	res, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "vault://labs/doc/rb-add-nginx-proxy-host"})
-	if err != nil || !strings.Contains(res.Contents[0].Text, "Expose an internal service") {
-		t.Fatal(err)
-	}
-	res, err = s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "vault://labs/quick-index"})
-	if err != nil || !strings.Contains(res.Contents[0].Text, "Quick Index") {
-		t.Fatal(err)
-	}
-	if _, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "vault://nope/quick-index"}); err == nil {
-		t.Fatal("unknown vault resolved")
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		ctx := context.Background()
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := New(reg, serverLog(t)).Connect(ctx, st, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).
+			Connect(ctx, ct, &mcp.ClientSessionOptions{ProtocolVersion: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		caps := session.InitializeResult().Capabilities
+		session.Close()
+		if caps.Resources != nil || caps.Tools == nil {
+			t.Errorf("protocol %q: capabilities %+v, want tools and no resources", version, caps)
+		}
 	}
 }
 

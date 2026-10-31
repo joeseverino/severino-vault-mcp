@@ -27,8 +27,8 @@ adds. Every shared tool takes `vault` (default labs).
    once per task and keep what you need from it.
 2. No relevant hit: say so, then offer to write the doc, and create it with
    `write_doc` (body plus frontmatter fields in one validated call).
-3. Broad questions: start from the `vault://labs/quick-index` resource (or
-   `read_doc` on the Quick Index doc), then read the target doc.
+3. Broad questions: start from the Quick Index,
+   `read_doc(doc_id="report-playbook-mcp-index")`, then read the target doc.
 4. `find(by=...)`: relevance (default) or text (body search: docs holding
    any of the words, ranked by relevance; a hit lacking some names them in
    `missing_words`). A query that is a doc_id, title or alias puts that doc

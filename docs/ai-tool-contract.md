@@ -12,11 +12,11 @@ when a vault doc exists. Every shared tool takes `vault` (`labs` by default,
 
 ## Routing
 
-| User intent | First tool/resource | Then |
+| User intent | First tool | Then |
 |---|---|---|
-| Broad process question | `vault://labs/quick-index` | Read the target `vault://labs/doc/{doc_id}`. |
+| Broad process question | `read_doc(doc_id="report-playbook-mcp-index")`, the Quick Index | `read_doc` on the target doc_id. |
 | Specific runbook question | `find` | `read_doc` on the top hit with `sections=[<the hit's section>]`; more sections, or `fields=["body"]`, when the section isn't enough. Quote commands exactly. |
-| Known doc ID | `read_doc` or `vault://{vault}/doc/{doc_id}` | Respect the sensitivity policy. |
+| Known doc ID | `read_doc` | Respect the sensitivity policy. |
 | System context | `find(query, system="...")` | Read the selected doc before summarizing. |
 | Docs for a project | `find(query, project="...")` | Read before summarizing. |
 | Queue notes (`doc_type: queue`) | `find(query, doc_type="queue")` | `find` leaves them out otherwise; `queue` is the tool to work them. |

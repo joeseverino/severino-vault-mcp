@@ -190,7 +190,7 @@ func findRelevance(v *Vault, q string, limit int, keep query.Keep, filtered bool
 	if matches := quickIndexMatches(v.Loader.Index(false), q, 3); len(matches) > 0 {
 		resp.Set("quick_index_matches", matches)
 		if topDocID == "" || matches[0].Str("target_doc_id") == topDocID {
-			resp.Set("recommended", jsonx.New("source", "vault://"+v.Name+"/quick-index").Merge(matches[0]))
+			resp.Set("recommended", jsonx.New("source_doc_id", QuickIndexDocID).Merge(matches[0]))
 		}
 	}
 	return resp
@@ -788,29 +788,6 @@ func release(base *jsonx.Obj, d *vault.Doc, refs []string, advisory string, boun
 		return bound(base, d)
 	}
 	return base
-}
-
-// RenderDoc is a doc's markdown resource view, gated without unlock.
-func RenderDoc(v *Vault, docID string) string {
-	if f := v.Unreadable(); f != nil {
-		return "# Vault Unreadable\n\n" + f.Str("error") + "\n"
-	}
-	d, _, why := resolveDoc(v.Loader.Index(false), docID)
-	if d == nil {
-		if len(why.paths) > 0 {
-			var lines []string
-			for _, p := range why.paths {
-				lines = append(lines, "- `"+p+"`")
-			}
-			return "# Duplicate Vault Doc ID\n\n`" + docID + "` is used by multiple indexed documents:\n\n" + strings.Join(lines, "\n") + "\n"
-		}
-		return "# Vault Doc Not Found\n\n" + why.msg + "\n"
-	}
-	if !gate.Releasable(d.Sensitivity) {
-		return fmt.Sprintf("# %s\n\n%s\n\n- doc_id: `%s`\n- path: `%s`\n- system: `%s`\n- sensitivity: `%s`\n",
-			d.Title, gate.Advisory(d.Sensitivity, false), d.DocID, d.RelativePath, d.System, d.Sensitivity)
-	}
-	return d.Body
 }
 
 // SetDocIDHelp is set_frontmatter's doc_id argument on every surface.

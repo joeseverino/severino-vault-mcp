@@ -41,7 +41,7 @@ How do I expose a new internal service over HTTPS?
 MCP client action:
 
 ```text
-Read resource: vault://labs/quick-index
+Call tool: read_doc("report-playbook-mcp-index")
 ```
 
 Relevant Quick Index row:
@@ -53,7 +53,7 @@ Add HTTPS to an internal service -> rb-add-nginx-proxy-host
 MCP client action:
 
 ```text
-Read resource: vault://labs/doc/rb-add-nginx-proxy-host
+Call tool: read_doc("rb-add-nginx-proxy-host")
 ```
 
 Assistant answer:
@@ -91,7 +91,7 @@ rb-generate-internal-cert
 MCP client action:
 
 ```text
-Read resource: vault://labs/doc/rb-generate-internal-cert
+Call tool: read_doc("rb-generate-internal-cert")
 ```
 
 Assistant answer:
@@ -117,7 +117,7 @@ Show me the offline CA doc.
 MCP client action:
 
 ```text
-Read resource: vault://labs/doc/infra-offline-ca
+Call tool: read_doc("infra-offline-ca")
 ```
 
 Expected behavior:

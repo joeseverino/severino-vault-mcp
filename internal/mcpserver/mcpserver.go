@@ -163,7 +163,6 @@ func (h *handlers) registerCore(s *mcp.Server) map[string]bool {
 		h.add(s, t)
 		taken[t.name] = true
 	}
-	h.addResources(s)
 	return taken
 }
 
@@ -280,35 +279,4 @@ func (h *handlers) add(s *mcp.Server, t coreTool) {
 // (isError), the standard signal a client acts on without reading ok.
 func result(o *jsonx.Obj) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: core.Text(o)}}, StructuredContent: o, IsError: o.Failed()}
-}
-
-func (h *handlers) addResources(s *mcp.Server) {
-	read := func(uri, docID string, vaultName string) (*mcp.ReadResourceResult, error) {
-		v := h.reg.Lookup(vaultName)
-		if v == nil {
-			return nil, fmt.Errorf("unknown vault %q; one of %s", vaultName, pystr.Quoted(h.reg.Names()))
-		}
-		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "text/markdown", Text: core.RenderDoc(v, docID)}}}, nil
-	}
-	s.AddResourceTemplate(&mcp.ResourceTemplate{
-		URITemplate: "vault://{vault}/quick-index", Name: "quick-index", Title: "Vault Quick Index",
-		Description: "A vault's navigation hub for broad 'how do I' or 'where do I look' questions.", MIMEType: "text/markdown",
-	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		uri := req.Params.URI
-		rest, _ := strings.CutPrefix(uri, "vault://")
-		name, _ := strings.CutSuffix(rest, "/quick-index")
-		return read(uri, core.QuickIndexDocID, name)
-	})
-	s.AddResourceTemplate(&mcp.ResourceTemplate{
-		URITemplate: "vault://{vault}/doc/{doc_id}", Name: "vault-doc", Title: "Vault doc by doc_id",
-		Description: "One indexed doc's markdown body, or an advisory plus metadata when restricted.", MIMEType: "text/markdown",
-	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		uri := req.Params.URI
-		rest, _ := strings.CutPrefix(uri, "vault://")
-		name, docID, ok := strings.Cut(rest, "/doc/")
-		if !ok {
-			return nil, mcp.ResourceNotFoundError(uri)
-		}
-		return read(uri, docID, name)
-	})
 }

@@ -86,9 +86,6 @@ func TestAnUnreadableVaultFailsEveryTool(t *testing.T) {
 					t.Errorf("%s: no next_steps", tool)
 				}
 			}
-			if out := core.RenderDoc(v, "rb-add-nginx-proxy-host"); strings.Contains(out, "Not Found") {
-				t.Errorf("resource says not found: %q", out)
-			}
 		})
 	}
 }
