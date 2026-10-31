@@ -80,13 +80,14 @@ each candidate's doc_id in `next_steps`; retry with the one you mean.
 
 - `set_frontmatter` creates or updates a doc's frontmatter against that
   vault's schema. It takes every field the vault's profile declares (they are
-  its arguments), so no frontmatter is ever edited by hand. Name the doc by
-  `doc_id` alone (that reference); `relative_path` is for registering a file
-  with no frontmatter yet, whose `doc_id` then becomes the new block's id. A
-  registered doc's doc_id never changes. On a
-  project's `index.md` that includes `project_path` and the work queue keys
-  `repos` / `add_repos` / `remove_repos` and `queue_prefix`. `unset` takes
-  field names to remove from the block (a required field is refused).
+  its arguments), so no frontmatter is ever edited by hand. On a project's
+  `index.md` that includes `project_path` and the work queue keys `repos` /
+  `add_repos` / `remove_repos` and `queue_prefix`. Name a registered doc with
+  the `doc_id` argument alone, which takes that reference; `relative_path` is
+  for registering a file with no frontmatter yet, and the `doc_id` given then
+  becomes the new block's id. A registered doc's doc_id never changes.
+  `unset` takes field names to remove from the block (a required field is
+  refused).
 - `write_doc` creates a registered doc, or replaces, appends to or deletes one section
   of its body, as `mode` says (`create`, the default, at `relative_path`;
   `replace_section`, `append_section`, `delete_section`, `replace_text`,
