@@ -150,8 +150,15 @@ func TestALaunchClaimsAQueuedItemThenLandingClosesIt(t *testing.T) {
 	if exit, out, _ = run(t, root, "", "queue", "close", "--agent", "a1", "--resolution", "x"); exit != 1 || !strings.Contains(out, "ex-1") || !strings.Contains(out, "ex-3") {
 		t.Fatal(exit, out)
 	}
+	// A drop that hands the work to an open item exits 1 with the merge that
+	// carries it there.
+	exit, out, _ = run(t, root, "", "queue", "close", "ex-3", "--status", "dropped", "--resolution", "folded into ex-1")
+	if steps, _ := tk.Get(decode(t, out), "next_steps").([]any); exit != 1 || len(steps) == 0 ||
+		!strings.HasPrefix(steps[0].(string), `queue(action="merge", id="ex-3", into="ex-1")`) {
+		t.Fatal(exit, out)
+	}
 	// Closing a held item by id goes through and says who held it.
-	if exit, out, _ = run(t, root, "", "queue", "close", "ex-3", "--status", "dropped", "--resolution", "folded into ex-1"); exit != 0 || !strings.Contains(decode(t, out).Str("warning"), "a1") {
+	if exit, out, _ = run(t, root, "", "queue", "close", "ex-3", "--status", "dropped", "--resolution", "not needed"); exit != 0 || !strings.Contains(decode(t, out).Str("warning"), "a1") {
 		t.Fatal(exit, out)
 	}
 	exit, out, _ = run(t, root, "", "queue", "close", "--agent", "a1", "--resolution", "example-tracker@abc1234")

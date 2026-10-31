@@ -205,6 +205,13 @@ closest project).
   in one call, each defaulting to the call's `resolution` and `status`; read
   each entry of `results`, since a refused item leaves the others closed.
   `action="set", id=..., resolution=...` corrects a closed item's resolution.
+  Work that goes to another open item goes by `merge`, never by a
+  resolution: one saying the work went to an open item ("folded into",
+  "covered by", "duplicate of" and the like, then its id) is refused, with
+  the merge as its next step. A close's `warning` lists every other item
+  whose resolution names the item you closed, each with its id and text
+  (a `merged into` one is left out, since merge copied its text); check the
+  work you closed with carries each, and file what it does not.
 - `queue(action="merge", id=<duplicate>, into=<the item that stays>)` folds
   a duplicate in one call: `into` gains its text as `(from <id>) <text>`,
   both items' `blocked_by` and `repos`, its links where `into` has none and

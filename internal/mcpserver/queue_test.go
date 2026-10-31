@@ -78,3 +78,20 @@ func TestQueueMergeAndMoveTakeOneCallEach(t *testing.T) {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+// A close whose resolution hands the work to an open item is a tool error
+// whose next step is the merge that carries the work there.
+func TestQueueCloseHandingWorkToAnOpenItemIsAToolError(t *testing.T) {
+	reg, _ := labsOnly(t)
+	s := connect(t, reg)
+	for _, text := range []string{"Takes the work", "Handed over"} {
+		if r, isErr := call(t, s, "queue", map[string]any{"action": "add", "project": "backlog", "kind": "next", "text": text}); isErr {
+			t.Fatal(jsonx.Compact(r))
+		}
+	}
+	r, isErr := call(t, s, "queue", map[string]any{"action": "close", "id": "backlog-2", "status": "dropped", "resolution": "folded into backlog-1"})
+	steps, _ := tk.Get(r, "next_steps").([]any)
+	if !isErr || r.Bool("ok") || len(steps) == 0 || !strings.HasPrefix(steps[0].(string), `queue(action="merge", id="backlog-2", into="backlog-1")`) {
+		t.Fatal(jsonx.Compact(r))
+	}
+}

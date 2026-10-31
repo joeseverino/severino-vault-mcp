@@ -248,6 +248,26 @@ grammar and its tests; `Parse(Format(item)) == item`.
   inside `items` that item's result is `{ok, id, project, status,
   resolution, no_op}`. Another status, or a `partial` landing the item
   does not record, is refused.
+- A resolution that hands the item's work to another item still open is
+  refused on `close` (one item or inside `items`) and on `set`'s
+  correction, since only `merge` copies the work into the item that takes
+  it over. It hands work over when a phrase (`folded into`, `covered by`,
+  `absorbed into`, `rolled into`, `subsumed by`, `superseded by`, `duplicate of`,
+  `same question as`, `same as`, ignoring case) is followed in the same
+  clause, up to the next `;`, `:`, `,` or `(`, by the id of an open or
+  returned item in any queue the tool reads. A resolution that only
+  mentions an id (`follow-up ex-9 filed`) closes as given. The refusal's
+  next step is `queue(action="merge", id=<item>, into=<that item>)`; for a
+  done item, whose work merge no longer takes, it is the `set` that adds
+  `(from <item>) <text>` to that item's text, then the correction to
+  `merged into <that item>`.
+- A close that leaves the item done carries `warning` naming every other
+  item, in any queue the tool reads, whose resolution names it as a whole
+  id, each as `<id> (<resolution>): <text>`, so the closer checks its work
+  carried each. A resolution reading exactly `merged into <id>` or
+  `moved to <id>` is left out, since that refile copied the text. A
+  `warning` that the item was held by another agent comes first, joined by
+  `; `.
 
 ```
 - [/] Build the store ([[Store Design|notes]]) #queue/delegated #owner/worker  [agent:: a1b2]  [branch:: pass/store]  [commit:: abc1234,def5678]  [id:: ex-4]

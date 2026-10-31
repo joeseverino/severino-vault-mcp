@@ -297,17 +297,8 @@ func (s *queueStore) holders(id string) (ordered, hits []queueProject, item queu
 		return cmpBool(a.prefix != prefix, b.prefix != prefix)
 	})
 	for _, p := range ordered {
-		d, ok := s.docs[p.name]
+		d, ok := s.naming(p, id)
 		if !ok {
-			note, err := s.root.ReadNote(p.rel())
-			// A body without the id's text holds no item with that id, so it
-			// is left unparsed, and uncached for a later read to parse.
-			if err == nil && !strings.Contains(note.Text[note.Offset:], id) {
-				continue
-			}
-			d = s.cache(s.doc(p, note, err))
-		}
-		if !d.readable() {
 			continue
 		}
 		if i := d.body.find(id); i >= 0 {
@@ -318,6 +309,21 @@ func (s *queueStore) holders(id string) (ordered, hits []queueProject, item queu
 		}
 	}
 	return ordered, hits, item
+}
+
+// naming is p's queue when it is readable and may hold text naming id. A body
+// without the id's text is left unparsed, and uncached for a later read to
+// parse.
+func (s *queueStore) naming(p queueProject, id string) (queueDoc, bool) {
+	d, ok := s.docs[p.name]
+	if !ok {
+		note, err := s.root.ReadNote(p.rel())
+		if err == nil && !strings.Contains(note.Text[note.Offset:], id) {
+			return queueDoc{}, false
+		}
+		d = s.cache(s.doc(p, note, err))
+	}
+	return d, d.readable()
 }
 
 // unknownPrefix is the failure for an id whose prefix no queue uses: it lists
@@ -1381,6 +1387,9 @@ func (s *queueStore) set(a QueueArgs) *jsonx.Obj {
 			if err := queue.OneLine("resolution", resolution); err != nil {
 				return failNext(err.Error(), qcall("action", "set", "id", id, "resolution", "example-repo@abc1234"))
 			}
+			if f := s.handOff(*it, resolution); f != nil {
+				return f
+			}
 			it.Resolution = resolution
 		}
 		if queue.Done(it.Status) && (a.Claim || a.Status != "") {
@@ -1515,10 +1524,10 @@ func (s *queueStore) close(a QueueArgs) *jsonx.Obj {
 		return f
 	}
 	held := ""
-	return warnHeld(s.edit(p, id, a, func(it *queue.Item) *jsonx.Obj {
+	return s.warnNamed(warnHeld(s.edit(p, id, a, func(it *queue.Item) *jsonx.Obj {
 		held = holder(*it, a.Agent)
-		return closeItem(it, status, resolution, a.Partial, a.Links)
-	}), &held)
+		return s.closeItem(it, status, resolution, a.Partial, a.Links)
+	}), &held))
 }
 
 // closeItem closes it with status and resolution, or refuses why it can't:
@@ -1527,8 +1536,14 @@ func (s *queueStore) close(a QueueArgs) *jsonx.Obj {
 // work (two sessions landing it, a retried batch) is not a conflict; a
 // partial close of one still needs its landing recorded, and a done item
 // with no resolution (a box ticked in Obsidian) takes the first it is given.
-func closeItem(it *queue.Item, status, resolution string, partial bool, links map[string]string) *jsonx.Obj {
+// A resolution that hands the work to an open item is refused (handOff).
+func (s *queueStore) closeItem(it *queue.Item, status, resolution string, partial bool, links map[string]string) *jsonx.Obj {
 	id := it.ID
+	if !queue.Done(it.Status) || it.Resolution == "" {
+		if f := s.handOff(*it, resolution); f != nil {
+			return f
+		}
+	}
 	if len(it.Repos) > 0 && !queue.Done(it.Status) {
 		applyLinks(it, links)
 		return land(it, status, resolution, partial)
@@ -1554,7 +1569,7 @@ func closeItem(it *queue.Item, status, resolution string, partial bool, links ma
 // so one refused item leaves the others closed.
 func (s *queueStore) closeMany(a QueueArgs) *jsonx.Obj {
 	example := []*jsonx.Obj{jsonx.New("id", "example-3", "resolution", "example-repo@abc1234"),
-		jsonx.New("id", "example-4", "status", "dropped", "resolution", "superseded by example-9")}
+		jsonx.New("id", "example-4", "status", "dropped", "resolution", "not needed: the plan changed")}
 	if a.ID != "" || a.Agent != "" || a.Partial || a.Links != nil {
 		return failNext("items closes each item by its id; give no id, agent, partial or links with it",
 			qcall("action", "close", "items", example))
@@ -1617,7 +1632,7 @@ func (s *queueStore) closeMany(a QueueArgs) *jsonx.Obj {
 				it := b.item(i)
 				held := holder(it, "")
 				before := queue.Format(it)
-				f := closeItem(&it, j.status, j.resolution, false, nil)
+				f := s.closeItem(&it, j.status, j.resolution, false, nil)
 				if f == nil {
 					if err := it.Validate(); err != nil {
 						f = failNext(err.Error(), qcall("action", "close", "id", j.id)+" with what the error names fixed")
@@ -1650,6 +1665,7 @@ func (s *queueStore) closeMany(a QueueArgs) *jsonx.Obj {
 	}
 	var refused []string
 	for i, r := range results {
+		s.warnNamed(r)
 		if r.Failed() {
 			refused = append(refused, pystr.Strip(a.Items[i].ID))
 		}
@@ -1660,6 +1676,113 @@ func (s *queueStore) closeMany(a QueueArgs) *jsonx.Obj {
 	return failNext(fmt.Sprintf("%d of %d items were not closed: %s; the others were", len(refused), len(results), pystr.Quoted(refused)),
 		"each refused result's error and next_steps say how to close it; retry those alone").
 		Set("count", len(results)).Set("results", results)
+}
+
+// ----- hand-offs -----------------------------------------------------------
+
+// handOffPhrases are the resolution wordings that say a closed item's work
+// went to another item. Only merge copies the work's text there, so a
+// resolution handing work to an item still open this way is refused.
+var handOffPhrases = []string{"folded into", "covered by", "absorbed into", "rolled into", "subsumed by",
+	"superseded by", "duplicate of", "same question as", "same as"}
+
+// handedTo are the ids resolution names as where the work went: each
+// id-shaped word after a hand-off phrase, up to the end of its clause.
+func handedTo(resolution string) []string {
+	text := strings.ToLower(resolution)
+	var ids []string
+	for _, phrase := range handOffPhrases {
+		for i := 0; ; {
+			j := strings.Index(text[i:], phrase)
+			if j < 0 {
+				break
+			}
+			start, end := i+j, i+j+len(phrase)
+			i = end
+			if start > 0 && idByte(text[start-1]) || end < len(text) && idByte(text[end]) {
+				continue
+			}
+			clause, _, _ := strings.Cut(text[end:], ";")
+			if k := strings.IndexAny(clause, ":,("); k >= 0 {
+				clause = clause[:k]
+			}
+			for _, w := range strings.FieldsFunc(clause, func(r rune) bool { return !idByte(r) }) {
+				if _, _, ok := queue.SplitID(w); ok && !slices.Contains(ids, w) {
+					ids = append(ids, w)
+				}
+			}
+		}
+	}
+	return ids
+}
+
+// handOff refuses closing it with a resolution that hands its work to an
+// item still open, which would not carry it. An open item goes there by
+// merge; a done one's text is added to that item by set, and its resolution
+// then reads as a merge's.
+func (s *queueStore) handOff(it queue.Item, resolution string) *jsonx.Obj {
+	var open []queue.Item
+	for _, to := range handedTo(resolution) {
+		if _, hits, dst := s.holders(to); to != it.ID && len(hits) > 0 && !queue.Done(dst.Status) {
+			open = append(open, dst)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	var ids, steps []string
+	for _, dst := range open {
+		ids = append(ids, dst.ID)
+		if !queue.Done(it.Status) {
+			steps = append(steps, qcall("action", "merge", "id", it.ID, "into", dst.ID)+" to copy "+it.ID+"'s work into "+dst.ID+" and close it")
+			continue
+		}
+		folded := dst
+		fold(&folded, it)
+		steps = append(steps, qcall("action", "set", "id", dst.ID, "text", folded.Text)+" to copy "+it.ID+"'s work into "+dst.ID+", then "+
+			qcall("action", "set", "id", it.ID, "resolution", "merged into "+dst.ID))
+	}
+	return failNext(fmt.Sprintf("the resolution hands %s's work to %s, still open, which does not carry it; merge copies the work into the item that takes it over",
+		it.ID, pystr.Quoted(ids)), steps...)
+}
+
+// warnNamed adds to a close's result a warning naming every other item whose
+// resolution names the closed one, each with its text, so the closer checks
+// it delivered each. A merge or a move copied its text, so a resolution
+// either writes is left out.
+func (s *queueStore) warnNamed(out *jsonx.Obj) *jsonx.Obj {
+	id := out.Str("id")
+	status := out.Str("status")
+	if item, ok := out.Get("item"); ok {
+		if o, ok := item.(*jsonx.Obj); ok {
+			status = o.Str("status")
+		}
+	}
+	if !out.Bool("ok") || out.Bool("no_op") || !queue.Done(status) {
+		return out
+	}
+	var named []string
+	for _, p := range s.projects {
+		d, ok := s.naming(p, id)
+		if !ok {
+			continue
+		}
+		for _, x := range d.body.items {
+			x := x.parsed
+			if x.ID == id || x.Resolution == "merged into "+id || x.Resolution == "moved to "+id || !namesID(strings.ToLower(x.Resolution), id) {
+				continue
+			}
+			named = append(named, fmt.Sprintf("%s (%s): %s", x.ID, x.Resolution, gist(x.Text)))
+		}
+	}
+	if len(named) == 0 {
+		return out
+	}
+	msg := fmt.Sprintf("these items name %s in their resolution; check the work it closed with carries each: %s", id, strings.Join(named, "; "))
+	if w := out.Str("warning"); w != "" {
+		msg = w + "; " + msg
+	}
+	return out.Set("warning", msg)
 }
 
 // ----- merge and move ------------------------------------------------------
@@ -2235,10 +2358,12 @@ func mentions(it queue.Item, contains string) bool {
 	if _, _, ok := queue.SplitID(want); !ok {
 		return containsFold(it.Text, contains) || containsFold(it.ID, contains)
 	}
-	if strings.EqualFold(it.ID, want) {
-		return true
-	}
-	text := strings.ToLower(it.Text)
+	return strings.EqualFold(it.ID, want) || namesID(strings.ToLower(it.Text), want)
+}
+
+// namesID reports whether lowercase text holds the id want as a whole token, so hq-1
+// is not found in hq-10.
+func namesID(text, want string) bool {
 	for i := 0; ; {
 		j := strings.Index(text[i:], want)
 		if j < 0 {
@@ -2254,7 +2379,7 @@ func mentions(it queue.Item, contains string) bool {
 
 // idByte reports whether b can stand in an id, so an id-shaped match it
 // touches on either side is part of a longer id.
-func idByte(b byte) bool { return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' }
+func idByte[T byte | rune](b T) bool { return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' }
 
 // linksMatch reports whether an item carries each wanted link exactly; a
 // wanted "" matches an item without that link.
