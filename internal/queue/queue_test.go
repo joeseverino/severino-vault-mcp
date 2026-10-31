@@ -2,6 +2,7 @@ package queue
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -432,4 +433,40 @@ func TestAnItemShapedLineNeedNotParse(t *testing.T) {
 			t.Errorf("%q", line)
 		}
 	}
+}
+
+// Each scan from the end of a line reads exactly what the end-anchored
+// pattern of the grammar it implements matches there.
+func FuzzTailScansMatchTheGrammarsPatterns(f *testing.F) {
+	tag := regexp.MustCompile(`(?:^|\s)(#((?i:queue|owner))/(\S*))$`)
+	link := regexp.MustCompile(`(?:^|\s)(\(\[\[([^\[\]|#^\r\n]+)\|` + bodyLabel + `\]\]\))$`)
+	date := regexp.MustCompile(`(?:^|\s)((?:✅|❌|📅|⏳|🛫|➕) \d{4}-\d{2}-\d{2})$`)
+	priority := regexp.MustCompile(`(?:^|\s)(([` + string(priorityEmoji) + `])\x{FE0F}?)$`)
+	for _, s := range []string{"", "a #queue/next", "#Queue/", "x\t#OWNER/w-1", "a#queue/x", "#queues/x", "#queue", "#owKer/x",
+		"a ([[n|notes]])", "([[n|notes]])", "a([[n|notes]])", "a ([[|notes]])", "a ([[x]y|notes]])", "a ([[\xff|notes]])",
+		"x ✅ 2026-10-22", "✅ 2026-10-22", "x✅ 2026-10-22", "x ✅  2026-10-22", "x ➕ 2026-1o-22", "x \xe2\x9c 2026-10-22",
+		"a 🔼", "🔺", "a ⏬️", "a🔼", "a ️", "a 🔼️️", "️"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		group := func(re *regexp.Regexp, n int) string {
+			if m := re.FindStringSubmatch(s); m != nil {
+				return m[n]
+			}
+			return ""
+		}
+		raw, ns, rest := tailTag(s)
+		if raw != group(tag, 1) || ns != strings.ToLower(group(tag, 2)) || rest != group(tag, 3) {
+			t.Errorf("tailTag(%q) = %q, %q, %q", s, raw, ns, rest)
+		}
+		if raw, note := tailBodyLink(s); raw != group(link, 1) || note != group(link, 2) {
+			t.Errorf("tailBodyLink(%q) = %q, %q", s, raw, note)
+		}
+		if got := tailEmojiDate(s); got != group(date, 1) {
+			t.Errorf("tailEmojiDate(%q) = %q", s, got)
+		}
+		if raw, r := tailPriority(s); raw != group(priority, 1) || raw != "" && string(r) != group(priority, 2) {
+			t.Errorf("tailPriority(%q) = %q, %q", s, raw, r)
+		}
+	})
 }

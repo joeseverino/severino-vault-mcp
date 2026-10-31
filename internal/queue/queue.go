@@ -155,19 +155,101 @@ var (
 	linkRe   = regexp.MustCompile(`^[^\[\]|#^\r\n]+$`)
 	pathRe   = regexp.MustCompile(`^[^,\[\]\\\r\n]+$`)
 	dateRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	// tagRe is a tag in one of the queue's namespaces at the end of a line.
-	tagRe = regexp.MustCompile(`(?:^|\s)(#((?i:queue|owner))/(\S*))$`)
-	// bodyLinkRe is the body link at the end of the text; bodyLinkTail the
-	// same after its opening parenthesis, as Escape sees it.
-	bodyLinkRe   = regexp.MustCompile(`(?:^|\s)(\(\[\[([^\[\]|#^\r\n]+)\|` + bodyLabel + `\]\]\))$`)
+	// bodyLinkTail is the body link after its opening parenthesis, as Escape
+	// sees it.
 	bodyLinkTail = regexp.MustCompile(`^\[\[[^\[\]|#^\r\n]+\|` + bodyLabel + `\]\]\)$`)
-	// emojiDateRe is a Tasks emoji-format date at the end of the line: done,
-	// cancelled, due, scheduled, start, created.
-	emojiDateRe = regexp.MustCompile(`(?:^|\s)((?:✅|❌|📅|⏳|🛫|➕) \d{4}-\d{2}-\d{2})$`)
-	// emojiPriorityRe is a Tasks priority emoji at the end of the line, with
-	// the optional variation selector Tasks also reads.
-	emojiPriorityRe = regexp.MustCompile(`(?:^|\s)(([` + string(priorityEmoji) + `])\x{FE0F}?)$`)
 )
+
+// The fields at the end of a line are read by scanning back from its end:
+// Go's regexp has no end anchor it can start from, so a pattern ending in $
+// tries every position of a long line, once for each field it ends in.
+
+// spaceBytes are the bytes of RE2's \s, which the line grammar's
+// separators are.
+const spaceBytes = "\t\n\f\r "
+
+func isSpace(c byte) bool { return strings.IndexByte(spaceBytes, c) >= 0 }
+
+// startsToken reports whether s[i] starts the line or follows whitespace.
+func startsToken(s string, i int) bool { return i == 0 || isSpace(s[i-1]) }
+
+// isDate reports whether s is YYYY-MM-DD in ASCII digits.
+func isDate(s string) bool {
+	if len(s) != len("2006-01-02") {
+		return false
+	}
+	for i := range len(s) {
+		if i == 4 || i == 7 {
+			if s[i] != '-' {
+				return false
+			}
+		} else if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// tailEmojiDate is a Tasks emoji-format date that ends s (done, cancelled,
+// due, scheduled, start or created: the emoji, a space and the date), after
+// whitespace or at its start, or "".
+func tailEmojiDate(s string) string {
+	const n = len(" 2006-01-02")
+	if len(s) <= n || s[len(s)-n] != ' ' || !isDate(s[len(s)-n+1:]) {
+		return ""
+	}
+	r, size := utf8.DecodeLastRuneInString(s[:len(s)-n])
+	start := len(s) - n - size
+	if !strings.ContainsRune(dateEmoji, r) || !startsToken(s, start) {
+		return ""
+	}
+	return s[start:]
+}
+
+// tailPriority is a Tasks priority emoji that ends s, with the optional
+// variation selector Tasks also reads, after whitespace or at its start, and
+// the emoji; "" when there is none.
+func tailPriority(s string) (string, rune) {
+	head := strings.TrimSuffix(s, "\uFE0F")
+	r, size := utf8.DecodeLastRuneInString(head)
+	start := len(head) - size
+	if !slices.Contains(priorityEmoji, r) || !startsToken(s, start) {
+		return "", 0
+	}
+	return s[start:], r
+}
+
+// tailTag is the tag in one of the queue's namespaces that ends s, after
+// whitespace or at its start (#<namespace>/<rest>, the namespace in any
+// case), its namespace in lower case and its rest; "" when there is none.
+func tailTag(s string) (raw, ns, rest string) {
+	raw = s[strings.LastIndexAny(s, spaceBytes)+1:]
+	const n = len("#queue/")
+	if len(raw) < n || raw[0] != '#' || raw[n-1] != '/' {
+		return "", "", ""
+	}
+	for key := range tagKeys {
+		if strings.EqualFold(raw[1:n-1], key) {
+			return raw, key, raw[n:]
+		}
+	}
+	return "", "", ""
+}
+
+// tailBodyLink is the body link that ends s, "([[<note>|notes]])" after
+// whitespace or at its start, and its note; "" when there is none.
+func tailBodyLink(s string) (raw, note string) {
+	head, ok := strings.CutSuffix(s, "|"+bodyLabel+"]])")
+	if !ok {
+		return "", ""
+	}
+	i := strings.LastIndexAny(head, "[]|#^\r\n") + 1
+	start := i - len("([[")
+	if i == len(head) || start < 0 || head[start:i] != "([[" || !startsToken(s, start) {
+		return "", ""
+	}
+	return s[start:], head[i:]
+}
 
 // ItemShaped reports whether line has an item's shape, a task checkbox at the
 // start of the line ("- [<char>] ..."), whether or not it parses.
@@ -599,12 +681,12 @@ func Parse(line string) (it Item, ok bool) {
 			it.Links[f.key] = f.value
 		}
 	}
-	if m := bodyLinkRe.FindStringSubmatch(rest); m != nil {
+	if raw, note := tailBodyLink(rest); raw != "" {
 		if seen["body"] {
 			return Item{}, false
 		}
-		it.BodyLink = m[2]
-		rest = strings.TrimRight(rest[:len(rest)-len(m[1])], " \t")
+		it.BodyLink = note
+		rest = strings.TrimRight(rest[:len(rest)-len(raw)], " \t")
 	}
 	it.Text = Unescape(rest)
 	if it.Validate() != nil {
@@ -625,21 +707,20 @@ type inline struct {
 // lastTag reads a tag in one of the queue's namespaces that ends s, as the
 // field it carries: #queue/<kind> is kind and #owner/<owner> is owner.
 func lastTag(s string) (inline, bool) {
-	m := tagRe.FindStringSubmatch(s)
-	if m == nil {
+	raw, ns, rest := tailTag(s)
+	if raw == "" {
 		return inline{}, false
 	}
-	return inline{raw: m[1], key: tagKeys[strings.ToLower(m[2])], value: m[3], tag: true}, true
+	return inline{raw: raw, key: tagKeys[ns], value: rest, tag: true}, true
 }
 
 // lastField reads the field that ends s, after whitespace or at its start.
 func lastField(s string) (inline, bool) {
-	if m := emojiDateRe.FindStringSubmatch(s); m != nil && !escapedAt(s, len(s)-len(m[1])) {
-		return inline{raw: m[1]}, true
+	if raw := tailEmojiDate(s); raw != "" && !escapedAt(s, len(s)-len(raw)) {
+		return inline{raw: raw}, true
 	}
-	if m := emojiPriorityRe.FindStringSubmatch(s); m != nil {
-		r, _ := utf8.DecodeRuneInString(m[2])
-		return inline{raw: m[1], key: priorityKey, value: Priorities[slices.Index(priorityEmoji, r)]}, true
+	if raw, r := tailPriority(s); raw != "" {
+		return inline{raw: raw, key: priorityKey, value: Priorities[slices.Index(priorityEmoji, r)]}, true
 	}
 	end := len(s) - 1
 	if end < 0 || (s[end] != ']' && s[end] != ')') || escapedAt(s, end) {
