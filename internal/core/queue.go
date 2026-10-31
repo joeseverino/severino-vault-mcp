@@ -334,22 +334,26 @@ func cmpBool(a, b bool) int {
 	return -1
 }
 
-// topNumber is the largest n among the ids prefix-n written in every queue
-// note but p's, read from the text so a line that does not parse, or a
-// restricted note, still counts: a new id never repeats one another queue
-// issued under the same prefix before a queue_prefix changed. p's own ids are
-// counted under its lock.
-func (s *queueStore) topNumber(p queueProject) int {
-	top := 0
+// allocator is the one way an item filed in p's queue gets its id, for add
+// and move alike. It reads every other queue note now, and the func it
+// returns takes p's own body as read under p's lock; the id is one past the
+// largest n among the ids prefix-n any of them writes. Ids are read from the
+// text, so a line that does not parse, or a restricted note, still counts: a
+// new id never repeats one another queue issued under the same prefix before
+// a queue_prefix changed.
+func (s *queueStore) allocator(p queueProject) func(b *queueBody) string {
+	floor := 0
 	for _, q := range s.projects {
 		if q.name == p.name {
 			continue
 		}
 		if d := s.cached(q); d.exists {
-			top = max(top, queue.Top(d.body.String(), p.prefix))
+			floor = max(floor, queue.Top(d.body.String(), p.prefix))
 		}
 	}
-	return top
+	return func(b *queueBody) string {
+		return fmt.Sprintf("%s-%d", p.prefix, max(floor, queue.Top(b.String(), p.prefix))+1)
+	}
 }
 
 // resolve is the queue a caller names by project, repo or cwd. fallback is
@@ -997,10 +1001,9 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 	}
 	var item queue.Item
 	existing := false
-	floor := s.topNumber(p)
+	nextID := s.allocator(p)
 	if f := s.change(p, func(b *queueBody) *jsonx.Obj {
 		existing = false
-		top := max(floor, queue.Top(b.String(), p.prefix))
 		// A relaunched worker files its goal again; the item it already
 		// holds for that goal answers instead of a second one.
 		for _, x := range b.items {
@@ -1009,7 +1012,7 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 				return nil
 			}
 		}
-		item = queue.Item{ID: fmt.Sprintf("%s-%d", p.prefix, top+1), Kind: a.Kind, Status: "open",
+		item = queue.Item{ID: nextID(b), Kind: a.Kind, Status: "open",
 			Text: pystr.Strip(*a.Text), BlockedBy: a.BlockedBy, Agent: a.Agent, Origin: originRepo(a.Origin),
 			Repos: commaList(a.Repos), Owns: commaList(a.Owns), Created: clock.TodayISO()}
 		if a.Base != nil {
