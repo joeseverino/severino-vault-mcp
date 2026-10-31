@@ -433,10 +433,12 @@ func (l *Loader) vaultSignature() string {
 // current index.
 func (l *Loader) Err() error { return l.Index(false).Err }
 
-// readable is the first error reading the vault root or an indexed folder
+// Readable is the first error reading the vault root or an indexed folder
 // under it, or nil. A configured folder that does not exist is a vault
-// without it; one that exists and cannot be listed is an error.
-func (l *Loader) readable() error {
+// without it; one that exists and cannot be listed is an error. It is the
+// check an index build makes first, and it lists folders without reading a
+// note.
+func (l *Loader) Readable() error {
 	root := l.Config.VaultPath
 	if _, err := os.ReadDir(root); err != nil {
 		return err
@@ -487,7 +489,7 @@ func siteContentID(rel string) string {
 
 func (l *Loader) build() *Index {
 	idx := newIndex()
-	if err := l.readable(); err != nil {
+	if err := l.Readable(); err != nil {
 		idx.Err = err
 		return idx
 	}
