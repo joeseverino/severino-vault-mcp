@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,6 +21,7 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vaults"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
 )
 
 // Instructions is the server's guidance to the model.
@@ -123,7 +125,7 @@ func newServer(reg *vaults.Registry, log io.Writer, bin *binaryWatch) *mcp.Serve
 			taken[tool.Name] = true
 			p := p
 			t := *tool
-			addTool(s, &t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			addTool(s, &t, nil, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return p.Call(ctx, t.Name, req.Params.Arguments)
 			})
 		}
@@ -178,6 +180,49 @@ func (h *handlers) fields() []schema.Field {
 	return schema.Union(profiles...)
 }
 
+// scoped are the core tools whose frontmatter arguments differ by vault, and
+// how each derives them from a field list.
+var scoped = map[string]func([]schema.Field) []write.Arg{"set_frontmatter": setArgs, "write_doc": createArgs}
+
+// scope narrows a frontmatter tool's arguments to the ones its call's vault
+// takes: every argument but the frontmatter ones, and that vault's profile's
+// frontmatter ones. nil for a tool whose arguments are the same everywhere.
+func (h *handlers) scope(t coreTool) argScope {
+	derive, ok := scoped[t.name]
+	if !ok {
+		return nil
+	}
+	declared, _ := declaredArgs(t.input)
+	every := map[string]bool{}
+	for _, a := range derive(h.fields()) {
+		every[a.Key] = true
+	}
+	return func(raw json.RawMessage) ([]string, string) {
+		var args struct {
+			Vault *string `json:"vault"`
+		}
+		name := vaults.DefaultVault
+		if json.Unmarshal(raw, &args) == nil && args.Vault != nil {
+			name = *args.Vault
+		}
+		v := h.reg.Lookup(name)
+		if v == nil || v.Profile == nil {
+			return nil, ""
+		}
+		valid := []string{}
+		for _, a := range derive(v.Profile.Settable()) {
+			valid = append(valid, a.Key)
+		}
+		for _, k := range declared {
+			if !every[k] {
+				valid = append(valid, k)
+			}
+		}
+		slices.Sort(valid)
+		return valid, name
+	}
+}
+
 // vault is the vault a call names, or nil with the refusal recorded on p.
 func (h *handlers) vault(p *params) *core.Vault {
 	name := p.strOr("vault", vaults.DefaultVault)
@@ -194,7 +239,7 @@ func (h *handlers) vault(p *params) *core.Vault {
 func (h *handlers) add(s *mcp.Server, t coreTool) {
 	tool := &mcp.Tool{Name: t.name, Description: t.desc, InputSchema: t.input, Annotations: annotations[t.name],
 		OutputSchema: outputSchemas[t.name], Meta: toolMeta[t.name]}
-	addTool(s, tool, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	addTool(s, tool, h.scope(t), func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		p, err := parseParams(req.Params.Arguments)
 		if err != nil {
 			return argFailure(tool, req.Params.Arguments, err), nil

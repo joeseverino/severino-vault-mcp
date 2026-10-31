@@ -305,10 +305,22 @@ func TestEveryToolRejectsUnknownArguments(t *testing.T) {
 		if !isErr || !strings.Contains(r.Str("error"), "unknown arguments \"not_an_argument\"") {
 			t.Errorf("%s accepted an unknown argument: %s", name, jsonx.Compact(r))
 		}
+		// A frontmatter tool lists the labs fields, the vault the call names
+		// by default, and none only another vault declares; every other tool
+		// lists all it declares.
+		var others []string
+		if _, frontmatter := scoped[name]; frontmatter {
+			for _, v := range reg.Vaults {
+				if v.Profile != nil && v.Name != "labs" {
+					others = append(others, own(v.Profile, name)...)
+				}
+			}
+		}
 		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
 		for prop := range props {
-			if !strings.Contains(r.Str("error"), strconv.Quote(prop)) {
-				t.Errorf("%s: error doesn't list %s: %s", name, prop, r.Str("error"))
+			elsewhere := slices.Contains(others, prop) && !slices.Contains(own(reg.Lookup("labs").Profile, name), prop)
+			if listed := strings.Contains(r.Str("error"), strconv.Quote(prop)); listed == elsewhere {
+				t.Errorf("%s: error lists %s %v: %s", name, prop, listed, r.Str("error"))
 			}
 		}
 	}
@@ -319,7 +331,7 @@ func TestSetFrontmatterRefusesAFieldsObject(t *testing.T) {
 	before := tk.Read(t, filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md"))
 	r, isErr := call(t, connect(t, reg), "set_frontmatter", map[string]any{
 		"relative_path": "03 Runbooks/Add Nginx Proxy Host.md", "fields": map[string]any{"status": "draft"}})
-	if !isErr || !strings.Contains(r.Str("error"), "unknown arguments \"fields\"; valid arguments are \"") {
+	if !isErr || !strings.Contains(r.Str("error"), `unknown arguments "fields" for vault "labs"; valid arguments are "`) {
 		t.Fatal(jsonx.Compact(r))
 	}
 	if tk.Read(t, filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md")) != before {

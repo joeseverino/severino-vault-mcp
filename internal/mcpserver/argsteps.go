@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,11 +93,10 @@ func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 	}
 	switch {
 	case len(e.unknown) > 0:
-		valid := make([]string, 0, len(props))
-		for k := range props {
-			valid = append(valid, k)
+		valid := e.valid
+		if valid == nil {
+			valid = slices.Sorted(maps.Keys(props))
 		}
-		slices.Sort(valid)
 		var renamed, dropped []string
 		for _, u := range e.unknown {
 			v := given.Pop(u)
@@ -104,7 +104,11 @@ func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 				renamed = append(renamed, strconv.Quote(u)+" goes inside links")
 				continue
 			}
-			if to := closestArg(u, valid); to != "" && !given.Has(to) {
+			if u == "by" && slices.Contains(valid, "doc_id") {
+				renamed = append(renamed, `"by" is not needed: doc_id takes a doc_id, title or vault path as it is`)
+				continue
+			}
+			if to := meantArg(u, valid, given.Has); to != "" {
 				if s, isStr := v.(string); isStr && props[to].takes("array") && !props[to].takes("string") {
 					v = []any{s}
 				}
@@ -176,14 +180,44 @@ func want(p prop, msg string) string {
 	return "fixed as the error says"
 }
 
-// closestArg is the declared name an unknown one most plausibly meant: its
-// singular or plural, or the one name within two edits of it.
-func closestArg(u string, valid []string) string {
+// meantArg is the argument of valid, not yet taken by the call, that an
+// unknown name most plausibly meant: its singular or plural, a name agents
+// reach for in its place, or the one name within two edits of it.
+func meantArg(u string, valid []string, taken func(string) bool) string {
+	free := func(v string) bool { return v != u && slices.Contains(valid, v) && !taken(v) }
 	for _, v := range []string{u + "s", strings.TrimSuffix(u, "s")} {
-		if v != u && slices.Contains(valid, v) {
+		if free(v) {
 			return v
 		}
 	}
+	for _, v := range argSynonyms[u] {
+		if free(v) {
+			return v
+		}
+	}
+	if to := closestArg(u, valid); to != "" && !taken(to) {
+		return to
+	}
+	return ""
+}
+
+// argSynonyms are names agents pass for a declared argument that share no
+// spelling with it, so no edit distance finds them: each lists the
+// arguments it may mean, in order, and the first the tool takes and the call
+// leaves free is the one. A slug names a doc until doc_id is given, then a
+// section.
+var argSynonyms = map[string][]string{
+	"content":   {"body"},
+	"text":      {"body", "query"},
+	"operation": {"mode", "action"},
+	"action":    {"mode"},
+	"slug":      {"doc_id", "sections", "heading"},
+	"path":      {"relative_path", "doc_id"},
+	"heading":   {"sections"},
+}
+
+// closestArg is the one declared name within two edits of an unknown one.
+func closestArg(u string, valid []string) string {
 	if len(u) < 4 {
 		return ""
 	}

@@ -9,8 +9,17 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
 )
 
+// setArgs and createArgs are set_frontmatter's and write_doc's frontmatter
+// arguments for fields: the union of every vault's in the schema, one
+// vault's in what a call to it takes.
+func setArgs(fields []schema.Field) []write.Arg { return write.Args(fields, "", false) }
+
+func createArgs(fields []schema.Field) []write.Arg {
+	return write.Args(slices.DeleteFunc(slices.Clone(fields), func(f schema.Field) bool { return f.Name == "doc_id" }), "", true)
+}
+
 func (h *handlers) setFrontmatter(fields []schema.Field) coreTool {
-	fargs := write.Args(fields, "", false)
+	fargs := setArgs(fields)
 	input := object(jsonx.New(
 		"relative_path", str(core.DocRefHelp("The doc")+" A file without frontmatter yet goes by its vault path."),
 		"vault", h.vaultProp("Which vault."),
@@ -28,7 +37,7 @@ func (h *handlers) setFrontmatter(fields []schema.Field) coreTool {
 }
 
 func (h *handlers) writeDoc(fields []schema.Field) coreTool {
-	fargs := write.Args(slices.DeleteFunc(slices.Clone(fields), func(f schema.Field) bool { return f.Name == "doc_id" }), "", true)
+	fargs := createArgs(fields)
 	input := object(jsonx.New(
 		"mode", enum(core.WriteDocModes, "create", "See the tool description."),
 		"body", optStr("Markdown without frontmatter: the whole doc, or the section's content. Omit for delete_section and replace_text."),
