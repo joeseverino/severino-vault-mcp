@@ -139,12 +139,16 @@ queue note; name it with `cwd` (your working directory), `repo` or `project`.
 
 - `queue(action="add", cwd=..., kind=..., text=...)` returns the item's id;
   never invent one. Every item records its `created` date; a worker's item
-  may carry `base` (the branch it lands on) and `owns` (its paths). A question you put to the user is an explicit
+  may carry `base` (the branch it lands on) and `owns` (its paths). Rank work
+  with `priority` (`highest`, `high`, `medium`, `low`, `lowest`) on `add` or
+  `set` (`""` removes it). A question you put to the user is an explicit
   `kind="decision"` add, closed with their answer as the resolution.
 - `queue(action="list", cwd=...)` shows open and returned items, each
   text cut to its first clause or about 100 characters and ending in `…`
   (`fields=["id", "text"]` gives it whole);
-  `ready=true` the unblocked next work, `kind="decision"` the open questions,
+  `ready=true` the unblocked next work, highest priority first (none sits
+  between medium and low), so its first item is what comes next;
+  `priority=...` the items at one level; `kind="decision"` the open questions,
   `all=true` every project's queue, `links={"branch": ...}` the items on
   exactly that branch, in whichever queue holds them, `contains=...` the
   items whose id or text holds it (`"163"` finds `hq-163`).

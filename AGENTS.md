@@ -115,8 +115,9 @@ docs/                    architecture, safety model, tool contract, testing and 
   `handoffReady`, so an older process refuses the takeover and keeps serving.
 - The work queue (`queue` tool and CLI, `docs/ai-tool-contract.md#work-queue`):
   the item line grammar in `internal/queue`, the `queue_prefix` and `repos`
-  keys of a project's `index.md`, and the CLI's flags and compact JSON are
-  read by editor and agent hooks and by HQ. Changing any of them is a
+  keys of a project's `index.md`, the CLI's flags and compact JSON, and the
+  order of a `ready` list (by priority, then as filed) are read by editor
+  and agent hooks and by HQ. Changing any of them is a
   contract change for those callers; keep `Parse(Format(item)) == item`.
 
 ## Safety

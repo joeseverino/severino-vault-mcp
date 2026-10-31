@@ -182,6 +182,85 @@ func TestReadyIsOpenNextWorkWhoseBlockersAreAllClosed(t *testing.T) {
 	}
 }
 
+// ready leads with the highest priority, an item with none between medium
+// and low, and keeps the order items are filed in within one priority, across
+// every queue it reads.
+func TestReadyListsByPriorityThenFileOrder(t *testing.T) {
+	root, v := queueVault(t)
+	rank := func(p string) func(*core.QueueArgs) { return func(a *core.QueueArgs) { a.Priority = new(p) } }
+	plain := add(t, v, "Example Tracker", "next", "No priority")
+	low := add(t, v, "Example Tracker", "next", "Low", rank("low"))
+	high := add(t, v, "Example Tracker", "follow-up", "High", rank("high"))
+	plain2 := add(t, v, "Example Tracker", "next", "No priority either", rank(""))
+	medium := add(t, v, "Example Tracker", "next", "Medium", rank("medium"))
+	high2 := add(t, v, "Example Tracker", "next", "High too", rank("high"))
+	site := add(t, v, "example-site", "next", "Highest elsewhere", rank("highest"))
+	add(t, v, "Example Tracker", "decision", "Not ready", rank("highest"))
+	note, err := os.ReadFile(filepath.Join(root, trackerQueue))
+	if err != nil || !strings.Contains(string(note), "[id:: "+high+"]"+filed+"  [priority:: high]\n") {
+		t.Fatalf("%v\n%s", err, note)
+	}
+	list := func(a core.QueueArgs) []string {
+		a.Action = "list"
+		return ids(mustOK(t, core.Queue(v, a)))
+	}
+	if got := list(core.QueueArgs{Project: "Example Tracker", Ready: true}); !slices.Equal(got, []string{high, high2, medium, plain, plain2, low}) {
+		t.Fatal(got)
+	}
+	if got := list(core.QueueArgs{All: true, Ready: true, Limit: 2}); !slices.Equal(got, []string{site, high}) {
+		t.Fatal(got)
+	}
+	// Without ready, a list keeps the order the items are filed in.
+	if got := list(core.QueueArgs{Project: "Example Tracker", Kind: "next"}); !slices.Equal(got, []string{plain, low, plain2, medium, high2}) {
+		t.Fatal(got)
+	}
+	if got := list(core.QueueArgs{All: true, Priority: new("high")}); !slices.Equal(got, []string{high, high2}) {
+		t.Fatal(got)
+	}
+	if got := list(core.QueueArgs{Project: "Example Tracker", Priority: new("")}); !slices.Equal(got, []string{plain, plain2}) {
+		t.Fatal(got)
+	}
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: low, Priority: new("highest")}))
+	if tk.Get(r, "item.priority") != "highest" {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: high, Priority: new("")}))
+	if tk.Has(r, "item.priority") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Ready: true}))
+	if !slices.Equal(ids(r), []string{low, high2, medium, plain, high, plain2}) || tk.Get(r, "items.0.priority") != "highest" || tk.Has(r, "items.3.priority") {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// A Tasks priority emoji typed in Obsidian reads as the priority, the note
+// stays writable, and an edit of that item writes it as the field.
+func TestATypedPriorityEmojiReadsAsThePriority(t *testing.T) {
+	root, v := queueVault(t)
+	first := add(t, v, "Example Tracker", "next", "Typed")
+	second := add(t, v, "Example Tracker", "next", "Plain")
+	path := filepath.Join(root, trackerQueue)
+	note, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed := strings.Replace(string(note), "[id:: "+first+"]"+filed, "[id:: "+first+"]"+filed+" ⏫", 1)
+	if err := os.WriteFile(path, []byte(typed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Ready: true}))
+	if !slices.Equal(ids(r), []string{first, second}) || tk.Get(r, "items.0.priority") != "high" || tk.Has(r, "unparsed_lines") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: second, Priority: new("highest")}))
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: first, Owner: new("alex")}))
+	note, _ = os.ReadFile(path)
+	if !strings.Contains(string(note), "#owner/alex  [id:: "+first+"]"+filed+"  [priority:: high]\n") {
+		t.Fatal(string(note))
+	}
+}
+
 func TestCloseMovesTheLineToClosedAndSetCannotReopenIt(t *testing.T) {
 	root, v := queueVault(t)
 	keep := add(t, v, "Example Tracker", "next", "Stays open")
@@ -688,6 +767,9 @@ func TestEveryQueueFailureCarriesNextSteps(t *testing.T) {
 		{Action: "list", All: true, Status: "done"},
 		{Action: "list", All: true, Kind: "chore"},
 		{Action: "list", All: true, Fields: []string{"nope"}},
+		{Action: "add", Project: "Example Tracker", Kind: "next", Text: new("x"), Priority: new("urgent")},
+		{Action: "set", ID: id, Priority: new("High")},
+		{Action: "list", All: true, Priority: new("med")},
 	} {
 		r := core.Queue(v, a)
 		if r.Bool("ok") || !r.Has("next_steps") {

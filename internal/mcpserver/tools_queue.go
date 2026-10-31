@@ -41,8 +41,10 @@ func (h *handlers) queue() coreTool {
 		"base", optStr("add, set: the branch the item's work lands on (\"\" removes it on set)."),
 		"transcript", optStr("add, set: the absolute path of the worker transcript holding the item's brief and report (\"\" removes it on set)."),
 		"owns", strList("add, set: the paths the item's worker owns ([] clears them on set)."),
+		"priority", optStr("add, set: "+strings.Join(queue.Priorities, ", ")+" (\"\" removes it on set). list: only items with this priority (\"\" for none)."),
 		"status", optStr("set: open or returned. close: closed (default) or dropped. list: comma-separated statuses or all; default open,returned."),
-		"ready", boolean("list: only open next and follow-up items whose blocked_by are all closed or dropped."),
+		"ready", boolean("list: only open next and follow-up items whose blocked_by are all closed or dropped, by priority "+
+			"(no priority between medium and low) and then the order they are filed in."),
 		"contains", optStr("list: only items whose id or text contains this (case-insensitive): \"163\" finds hq-163, \"hq-16\" hq-160 to hq-169."),
 		"limit", integer(queueLimit, "list: most items to return; 0 for all; `count` is all that matched and `counts` those by kind and by status."),
 		"claim", boolean("set: take the item for owner (and agent) only if no other owner or agent holds it and it is not done; it becomes open."),
@@ -56,7 +58,7 @@ func (h *handlers) queue() coreTool {
 		), "required", []string{"id"}, "additionalProperties", false),
 			"description", "close: several items in one call instead of id, each with its own resolution and status; "+
 				"each queue is rewritten once, and each item gets its own entry in results, so a refused one leaves the rest closed."),
-		"fields", strList("list: item fields to return. Default: id, kind, status, owner, text (and project, origin "+
+		"fields", strList("list: item fields to return. Default: id, kind, status, owner, text, priority (and project, origin "+
 			"on include_origin), with a long text cut to its first clause or about 100 characters and ending in …; "+
 			"name text here, or list by id, for it whole. Also links (or links.pr), blocked_by, body, agent, repos, base, owns, transcript, created, resolution."),
 	), nil)
@@ -98,6 +100,7 @@ func queueArgs(p *params) core.QueueArgs {
 	q.BlockedBy, q.HasBlockedBy = p.listGiven("blocked_by")
 	q.Repos, q.HasRepos = p.listGiven("repos")
 	q.Transcript = p.opt("transcript")
+	q.Priority = p.opt("priority")
 	q.Owns, q.HasOwns = p.listGiven("owns")
 	q.Fields = p.list("fields")
 	q.Links = queueLinks(p)
@@ -186,15 +189,18 @@ answer), follow-up. Status: open, returned (delegated only), closed,
 dropped; a box ticked in Obsidian reads as closed. Each item carries the
 date it was filed (created); a worker's item may carry base (the branch
 it lands on), owns (the paths its worker owns) and transcript (the
-absolute path of the worker transcript holding its brief and report).
+absolute path of the worker transcript holding its brief and report),
+and any item a priority (highest, high, medium, low, lowest).
 
 Name the queue by project, repo or cwd (through the projects' index.md
 repos). A write from a repo no project lists is refused with the call that
 maps it (the backlog takes writes only as project=backlog); a list there
 reads the backlog under a warning.
 list (default): open and returned items; all=true every queue;
-    include_origin adds the workers this repo sent to other queues; id
-    (comma-separated) reads those items whole from any queue, closed too.
+    ready=true the open next and follow-up items whose blockers are all
+    done, highest priority first: what comes next; include_origin adds
+    the workers this repo sent to other queues; id (comma-separated) reads
+    those items whole from any queue, closed too.
     count and counts (by kind and status) cover every match before limit.
 add: kind and text; returns the new id (an agent's open item with the
     same text answers instead, as no_op); body names its detail doc.

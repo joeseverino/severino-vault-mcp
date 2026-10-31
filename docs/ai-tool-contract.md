@@ -145,6 +145,13 @@ returns each text whole, and keeps the order the ids were given. An id no
 queue holds goes in `missing`, a list of ids, and the call stays ok; the
 other filters (`status`, `kind`, `owner`, `contains`, ...) still apply.
 
+`ready=true` keeps the open `next` and `follow-up` items whose blockers are
+all closed or dropped, and orders them by priority, `highest` first, an item
+with none between `medium` and `low` as Tasks sorts it, then in the order
+they are filed (queue by queue with `all=true`), so the first is what comes
+next. A list by `id` keeps the order given. `priority` filters a list to one
+level, and `priority=""` to the items without one.
+
 Every list result carries `count`, the number of items that matched, and
 after it `counts`, those items tallied by kind and by status, both before
 `limit` cuts `items`:
@@ -250,9 +257,9 @@ tool's function against the labs vault and prints one line of compact JSON
 (see [Failures](#failures)), 2 on a usage error (stderr). Pass a value that
 starts with a dash as `--flag=value`. Items carry `id, project, kind,
 status, owner, text, links`, plus `blocked_by, body, agent, origin, repos,
-base, owns, transcript, created, resolution` when set, with `text` whole;
-`--fields` narrows them. The MCP tool's default `list` carries `id, kind,
-status, owner, text` instead, a text over 100 characters cut to its first
+base, owns, transcript, created, priority, resolution` when set, with
+`text` whole; `--fields` narrows them. The MCP tool's default `list` carries
+`id, kind, status, owner, text` and `priority` when set instead, a text over 100 characters cut to its first
 `; ` clause or its words up to 100 and ending in `…`; `fields` naming
 `text`, or a list by `id`, gives it whole. The positional `id` on `list`
 takes the comma list [Listing](#listing) describes. `--contains` matches a piece of an item's id or

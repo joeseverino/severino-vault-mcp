@@ -179,6 +179,34 @@ func TestABodyIsSetAndRemovedThroughTheCLI(t *testing.T) {
 	}
 }
 
+// --priority sets a level or, empty, removes it; --ready lists by it and
+// --priority filters by it; a level outside the set exits 1.
+func TestPriorityRanksTheReadyListThroughTheCLI(t *testing.T) {
+	root := tk.Dir(t)
+	tk.Doc(t, filepath.Join(root, "01 Projects/Example Tracker/index.md"),
+		"doc_id: project-example-tracker\ntitle: Example Tracker\ndoc_type: architecture_note\nsystem: Example\n"+
+			"environment: other\nstatus: active\nsensitivity: internal\nqueue_prefix: ex", "# Example Tracker\n")
+	for _, a := range [][]string{{"--text", "Plain"}, {"--text", "Lowest", "--priority", "lowest"}, {"--text", "Highest", "--priority", "highest"}} {
+		if exit, out, _ := run(t, root, "", append([]string{"queue", "add", "--project", "Example Tracker", "--kind", "next"}, a...)...); exit != 0 {
+			t.Fatal(exit, out)
+		}
+	}
+	exit, out, _ := run(t, root, "", "queue", "list", "--project", "Example Tracker", "--ready", "--fields", "id", "priority")
+	if r := decode(t, out); exit != 0 || jsonx.Compact(tk.Get(r, "items")) != `[{"id":"ex-3","priority":"highest"},{"id":"ex-1"},{"id":"ex-2","priority":"lowest"}]` {
+		t.Fatal(exit, out)
+	}
+	if exit, out, _ = run(t, root, "", "queue", "set", "ex-3", "--priority="); exit != 0 || tk.Has(decode(t, out), "item.priority") {
+		t.Fatal(exit, out)
+	}
+	exit, out, _ = run(t, root, "", "queue", "list", "--project", "Example Tracker", "--priority", "lowest", "--fields", "id")
+	if r := decode(t, out); exit != 0 || jsonx.Compact(tk.Get(r, "items")) != `[{"id":"ex-2"}]` {
+		t.Fatal(exit, out)
+	}
+	if exit, out, _ = run(t, root, "", "queue", "set", "ex-1", "--priority", "urgent"); exit != 1 || !tk.Has(decode(t, out), "next_steps") {
+		t.Fatal(exit, out)
+	}
+}
+
 // close --items closes several items in one call, each <id>=<resolution>,
 // a bare id taking --resolution; a refused one exits 1 with the rest closed.
 func TestCloseItemsClosesSeveralThroughTheCLI(t *testing.T) {

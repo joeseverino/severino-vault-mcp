@@ -54,7 +54,8 @@ const decisionClaimer = "main"
 var defaultStatuses = []string{"open", "returned"}
 
 // QueueArgs are the queue tool's arguments. Nil pointers and a nil Links are
-// "not given"; a link or body given as "" is removed by set.
+// "not given"; a link, body or priority given as "" is removed by set, and a
+// priority "" on list matches the items without one.
 type QueueArgs struct {
 	Action             string
 	Project, Repo, Cwd string
@@ -72,6 +73,7 @@ type QueueArgs struct {
 	HasRepos           bool
 	Base               *string
 	Transcript         *string
+	Priority           *string
 	Owns               []string // entries may themselves be comma lists
 	HasOwns            bool
 	Partial            bool
@@ -88,19 +90,19 @@ type QueueArgs struct {
 
 // QueueItemFields are the fields a queue item carries. owner is null when
 // nobody holds the item; links holds the typed links given; blocked_by,
-// body, agent, origin, repos, base, owns, created and resolution
-// appear only when set.
+// body, agent, origin, repos, base, owns, transcript, created, priority
+// and resolution appear only when set.
 var QueueItemFields = append(typed("id", tStr, "project", tStr, "kind", tStr, "status", tStr, "owner", tOptStr, "text", tStr),
 	Field{Name: "links", Type: "object", Inner: typed("pr", tStr, "branch", tStr, "commit", tStr, "slug", tStr)},
 	Field{Name: "blocked_by", Type: tList}, Field{Name: "body", Type: tStr},
 	Field{Name: "agent", Type: tStr}, Field{Name: "origin", Type: tStr}, Field{Name: "repos", Type: tList},
-	Field{Name: "base", Type: tStr}, Field{Name: "owns", Type: tList}, Field{Name: "transcript", Type: tStr}, Field{Name: "created", Type: tStr}, Field{Name: "resolution", Type: tStr})
+	Field{Name: "base", Type: tStr}, Field{Name: "owns", Type: tList}, Field{Name: "transcript", Type: tStr}, Field{Name: "created", Type: tStr}, Field{Name: "priority", Type: tStr}, Field{Name: "resolution", Type: tStr})
 
 var (
-	leanQueueItem = mustMask(QueueItemFields, "id", "kind", "status", "owner", "text")
+	leanQueueItem = mustMask(QueueItemFields, "id", "kind", "status", "owner", "text", "priority")
 	// leanDelegated is the default for include_origin, whose items come from
 	// other projects' queues.
-	leanDelegated = mustMask(QueueItemFields, "id", "project", "kind", "status", "owner", "text", "origin")
+	leanDelegated = mustMask(QueueItemFields, "id", "project", "kind", "status", "owner", "text", "priority", "origin")
 )
 
 func qcall(args ...any) string { return Call("queue", args...) }
@@ -803,6 +805,9 @@ func itemObj(it queue.Item, project string) *jsonx.Obj {
 	if it.Created != "" {
 		o.Set("created", it.Created)
 	}
+	if it.Priority != "" {
+		o.Set("priority", it.Priority)
+	}
 	if it.Resolution != "" {
 		o.Set("resolution", it.Resolution)
 	}
@@ -881,6 +886,17 @@ func checkInput(a QueueArgs) error {
 		if err := queue.OneLine("text", pystr.Strip(*a.Text)); err != nil {
 			return err
 		}
+	}
+	return checkPriority(a.Priority)
+}
+
+// checkPriority refuses a given priority that is neither a level nor "".
+func checkPriority(given *string) error {
+	if given == nil {
+		return nil
+	}
+	if err := queue.CheckPriority(pystr.Strip(*given)); err != nil {
+		return fmt.Errorf("%w, or \"\" for none", err)
 	}
 	return nil
 }
@@ -1001,6 +1017,9 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 		}
 		if a.Transcript != nil {
 			item.Transcript = pystr.Strip(*a.Transcript)
+		}
+		if a.Priority != nil {
+			item.Priority = pystr.Strip(*a.Priority)
 		}
 		if a.Owner != nil {
 			item.Owner = owner(*a.Owner)
@@ -1245,6 +1264,9 @@ func (s *queueStore) set(a QueueArgs) *jsonx.Obj {
 		}
 		if a.Transcript != nil {
 			it.Transcript = pystr.Strip(*a.Transcript)
+		}
+		if a.Priority != nil {
+			it.Priority = pystr.Strip(*a.Priority)
 		}
 		if a.HasOwns {
 			it.Owns = commaList(a.Owns)
@@ -1577,6 +1599,9 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 	if a.Kind != "" && !slices.Contains(queue.Kinds, a.Kind) {
 		return failNext(fmt.Sprintf("kind %q is not one of %s", a.Kind, strings.Join(queue.Kinds, ", ")), qcall("action", "list", "all", true))
 	}
+	if err := checkPriority(a.Priority); err != nil {
+		return failNext(err.Error(), qcall("action", "list", "all", true, "ready", true, "priority", "high"))
+	}
 	// Items named by id are wanted whatever their status.
 	statuses := defaultStatuses
 	if a.ID != "" {
@@ -1609,6 +1634,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			a.Agent != "" && it.Agent != a.Agent,
 			!linksMatch(it.Links, a.Links),
 			a.Owner != nil && it.Owner != owner(*a.Owner),
+			a.Priority != nil && it.Priority != pystr.Strip(*a.Priority),
 			a.Contains != "" && !containsFold(it.Text, a.Contains) && !containsFold(it.ID, a.Contains):
 			return false
 		}
@@ -1679,6 +1705,9 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			}
 			matched.add(it, o)
 		}
+	}
+	if a.Ready {
+		matched.byPriority()
 	}
 	out := jsonx.New("ok", true)
 	if len(targets) == 1 {
@@ -1751,6 +1780,21 @@ type queueMatches struct {
 func (q *queueMatches) add(it queue.Item, o *jsonx.Obj) {
 	q.items = append(q.items, it)
 	q.objs = append(q.objs, o)
+}
+
+// byPriority orders the matches by priority, keeping their order within
+// one priority, so a ready list leads with what comes next.
+func (q *queueMatches) byPriority() {
+	order := make([]int, len(q.items))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(i, j int) int { return queue.Rank(q.items[i].Priority) - queue.Rank(q.items[j].Priority) })
+	items, objs := make([]queue.Item, len(order)), make([]*jsonx.Obj, len(order))
+	for k, i := range order {
+		items[k], objs[k] = q.items[i], q.objs[i]
+	}
+	q.items, q.objs = items, objs
 }
 
 // into sets count, counts and items on out: count and counts are over every

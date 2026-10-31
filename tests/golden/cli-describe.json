@@ -1194,6 +1194,16 @@
           "takes_value": true
         },
         {
+          "name": "--priority",
+          "positional": false,
+          "required": false,
+          "help": "add, set: one of highest, high, medium, low, lowest ('' removes it on set). list: the items with this priority ('' for none).",
+          "flags": [
+            "--priority"
+          ],
+          "takes_value": true
+        },
+        {
           "name": "--status",
           "positional": false,
           "required": false,
@@ -1207,7 +1217,7 @@
           "name": "--ready",
           "positional": false,
           "required": false,
-          "help": "list: open next and follow-up items whose blockers are all closed or dropped.",
+          "help": "list: open next and follow-up items whose blockers are all closed or dropped, by priority (none between medium and low), then in the order filed.",
           "flags": [
             "--ready"
           ],
@@ -1288,7 +1298,7 @@
           "name": "--fields",
           "positional": false,
           "required": false,
-          "help": "list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, owns, transcript, created, resolution); omit for every field.",
+          "help": "list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, owns, transcript, created, priority, resolution); omit for every field.",
           "flags": [
             "--fields"
           ],
