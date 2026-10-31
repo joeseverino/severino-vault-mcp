@@ -66,7 +66,11 @@ var outputSchemas = map[string]json.RawMessage{
 		"sections", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"section", ty("string"), "heading_path", ty("string"), "body", ty("string")))),
 		"truncated", ty("boolean"), "lead", ty("string"),
-		"section_error", ty("string"), "candidates", textList(), "available_sections", jsonx.New("type", "array", "items", ty("object")),
+		// candidates are the section names a missed section is close to, or
+		// the docs an ambiguous reference names.
+		"section_error", ty("string"), "candidates", jsonx.New("type", "array", "items", jsonx.New("anyOf", []any{ty("string"),
+			jsonx.New("type", "object", "properties", jsonx.New("doc_id", ty("string"), "title", ty("string"), "relative_path", ty("string")))})),
+		"available_sections", jsonx.New("type", "array", "items", ty("object")),
 		"ambiguous", ty("boolean"), "paths", textList(),
 		"alias_hint", ty("string"),
 	))),

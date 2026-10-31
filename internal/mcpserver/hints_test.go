@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -42,6 +43,10 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 	reg, root := labsOnly(t)
 	tk.MultisectionDoc(t, root)
 	exampleLog(t, root)
+	for _, id := range []string{"rb-shared-one", "rb-shared-two"} {
+		tk.Write(t, filepath.Join(root, "03 Runbooks", id+".md"), "---\ndoc_id: "+id+"\ntitle: Shared Title\ndoc_type: runbook\nsystem: Example\n"+
+			"environment: other\nstatus: active\nsensitivity: internal\nlast_reviewed: 2025-01-01\n---\n\n# Shared Title\n")
+	}
 	s := connect(t, reg)
 	all := tools(t, s)
 	calls := []struct {
@@ -58,6 +63,7 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		{"read_doc", map[string]any{"doc_id": "rb-backup-ops", "sections": []string{"nope"}}},
 		{"read_doc", map[string]any{"doc_id": "infra-local-pki"}},
 		{"read_doc", map[string]any{"doc_id": "no-such-doc"}},
+		{"read_doc", map[string]any{"doc_id": "Shared Title"}},
 		{"set_frontmatter", map[string]any{"relative_path": "03 Runbooks/Missing.md"}},
 		{"write_doc", map[string]any{"body": "x", "mode": "append_section", "heading": "Nope", "doc_id": "rb-backup-ops"}},
 		{"write_doc", map[string]any{"mode": "replace_text", "old_text": "e", "new_text": "x", "doc_id": "rb-backup-ops"}},
