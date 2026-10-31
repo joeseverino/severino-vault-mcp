@@ -192,14 +192,14 @@
         {
           "name": "relative_path",
           "positional": true,
-          "required": true,
-          "help": "The doc: its doc_id (from `find`), its title, or its vault path. A file without frontmatter yet goes by its vault path."
+          "required": false,
+          "help": "The doc: its doc_id (from `find`), its title, or its vault path. A file without frontmatter yet goes by its vault path. Omit to name the doc by --doc-id."
         },
         {
           "name": "--doc-id",
           "positional": false,
           "required": false,
-          "help": "Stable id; required to create, and fixed once set. Unique.",
+          "help": "Without relative_path, the doc to edit: its doc_id (from `find`), its title, or its vault path. With relative_path naming a file without frontmatter, the id it is registered under; fixed once set.",
           "flags": [
             "--doc-id"
           ],

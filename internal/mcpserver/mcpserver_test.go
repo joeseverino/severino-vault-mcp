@@ -138,6 +138,28 @@ func labsOnly(t *testing.T) (*vaults.Registry, string) {
 	return vaults.Build(context.Background(), env, io.Discard), root
 }
 
+// set_frontmatter names the doc by doc_id alone, as every doc-naming tool
+// does, and a file without frontmatter still registers by relative_path.
+func TestSetFrontmatterTakesDocIDAlone(t *testing.T) {
+	reg, root := labsOnly(t)
+	s := connect(t, reg)
+	rel := "03 Runbooks/Add Nginx Proxy Host.md"
+	for ref, status := range map[string]string{"rb-add-nginx-proxy-host": "deprecated", "Add Nginx Proxy Host": "draft", rel: "active"} {
+		if r, isErr := call(t, s, "set_frontmatter", map[string]any{"doc_id": ref, "status": status}); isErr || !r.Bool("ok") {
+			t.Fatalf("%s: %s", ref, jsonx.Compact(r))
+		}
+		if body := tk.Read(t, filepath.Join(root, rel)); !strings.Contains(body, "\nstatus: "+status+"\n") || !strings.Contains(body, "\ndoc_id: rb-add-nginx-proxy-host\n") {
+			t.Fatalf("%s: status %s not written", ref, status)
+		}
+	}
+	tk.Write(t, filepath.Join(root, "01 Projects", "stub.md"), "# Stub\n")
+	r, isErr := call(t, s, "set_frontmatter", map[string]any{"relative_path": "01 Projects/stub.md",
+		"doc_id": "note-stub", "title": "Stub", "doc_type": "architecture_note", "system": "Stub"})
+	if isErr || !r.Bool("ok") || !strings.HasPrefix(tk.Read(t, filepath.Join(root, "01 Projects", "stub.md")), "---\ndoc_id: note-stub\n") {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
+
 func TestLabsOnlyWhenEduAndProvidersAreAbsent(t *testing.T) {
 	reg, _ := labsOnly(t)
 	got := tools(t, connect(t, reg))

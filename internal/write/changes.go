@@ -2,6 +2,7 @@ package write
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -102,6 +103,13 @@ func (c Changes) List(name string, op ListOp) Changes {
 		cur.Remove = append(cur.Remove, op.Remove...)
 	}
 	c.Lists[name] = cur
+	return c
+}
+
+// Without is c without a scalar field's change.
+func (c Changes) Without(name string) Changes {
+	c.Values = maps.Clone(c.Values)
+	delete(c.Values, name)
 	return c
 }
 

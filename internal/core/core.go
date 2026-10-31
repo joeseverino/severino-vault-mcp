@@ -686,7 +686,15 @@ func RenderDoc(v *Vault, docID string) string {
 	return d.Body
 }
 
-// SetFrontmatter creates or updates a doc's frontmatter.
+// SetDocIDHelp is set_frontmatter's doc_id argument on every surface.
+const SetDocIDHelp = "Without relative_path, the doc to edit: " + DocRef + ". With relative_path naming a file without frontmatter, " +
+	"the id it is registered under; fixed once set."
+
+// SetFrontmatter creates or updates a doc's frontmatter. relativePath names
+// a registered doc as every tool names one, and a file without frontmatter
+// yet by its vault path, so a doc_id in c then registers that file under it.
+// Without relativePath, c's doc_id is the reference instead: it must name a
+// registered doc, and is no change to it.
 func SetFrontmatter(v *Vault, relativePath string, c write.Changes) *jsonx.Obj {
 	if f := v.Unreadable(); f != nil {
 		return f
@@ -694,14 +702,27 @@ func SetFrontmatter(v *Vault, relativePath string, c write.Changes) *jsonx.Obj {
 	if v.Profile == nil {
 		return failNext("vault "+strconv.Quote(v.Name)+" has no schema profile", noProfile)
 	}
-	// A registered doc is named as every tool names one; a file without
-	// frontmatter yet has only its path.
-	d, _, why := resolveDoc(v.Loader.Index(true), relativePath)
+	ref, refKey := relativePath, "relative_path"
+	if pystr.Strip(ref) == "" {
+		ref, refKey = c.Str("doc_id"), "doc_id"
+		if pystr.Strip(ref) == "" {
+			return failNext("pass doc_id or relative_path: the doc's doc_id, title or vault path, or the vault path of a file to register",
+				Call("find", "query", "...")+" to get the doc's doc_id")
+		}
+	}
+	retry := func(id string) string { return Call("set_frontmatter", refKey, id) }
+	d, _, why := resolveDoc(v.Loader.Index(true), ref)
 	switch {
 	case d != nil:
 		relativePath = d.RelativePath
+		if refKey == "doc_id" {
+			c = c.Without("doc_id")
+		}
 	case len(why.paths) > 0 || len(why.candidates) > 0:
-		return failNext(why.msg, why.steps(relativePath, func(id string) string { return Call("set_frontmatter", "relative_path", id) })...)
+		return failNext(why.msg, why.steps(ref, retry)...)
+	case refKey == "doc_id":
+		return failNext(why.msg, append(why.steps(ref, retry),
+			Call("set_frontmatter", "relative_path", "...", "doc_id", ref)+" to register the file at that path under this doc_id")...)
 	}
 	return guide(write.SetFrontmatter(v.Loader, relativePath, c, v.Profile), v.setSteps(relativePath, c.Str("doc_id")))
 }

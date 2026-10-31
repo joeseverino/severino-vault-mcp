@@ -70,6 +70,18 @@ var (
 	createArgs = write.Args(slices.DeleteFunc(schema.Labs.Settable(), func(f schema.Field) bool { return f.Name == "doc_id" }), "", true)
 )
 
+// updateFlags are update-frontmatter's frontmatter flags, its --doc-id also
+// the doc it edits when relative_path is omitted.
+func updateFlags() []Arg {
+	flags := frontmatterFlags(updateArgs)
+	for i := range flags {
+		if flags[i].Name == "--doc-id" {
+			flags[i].Help = core.SetDocIDHelp
+		}
+	}
+	return flags
+}
+
 // frontmatterFlags are the flags of frontmatter arguments.
 func frontmatterFlags(args []write.Arg) []Arg {
 	out := make([]Arg, 0, len(args))
@@ -161,8 +173,8 @@ func init() {
 		{Name: "update-frontmatter", Effect: "vault_write",
 			Summary: "Set fields in a vault doc's frontmatter: the MCP set_frontmatter tool, one flag per field the labs profile " +
 				"declares, each validated against it (doc_id never changes once set). Used by the Obsidian relation editor so author-time edits can't dangle.",
-			Args: append(append([]Arg{{Name: "relative_path", Help: core.DocRefHelp("The doc") + " A file without frontmatter yet goes by its vault path."}},
-				frontmatterFlags(updateArgs)...), Arg{Name: "--" + write.UnsetKey, Help: write.UnsetHelp, TakesValue: true, Multi: true}, pretty(prettyHelp)),
+			Args: append(append([]Arg{{Name: "relative_path", Optional: true, Help: core.DocRefHelp("The doc") + " A file without frontmatter yet goes by its vault path. Omit to name the doc by --doc-id."}},
+				updateFlags()...), Arg{Name: "--" + write.UnsetKey, Help: write.UnsetHelp, TakesValue: true, Multi: true}, pretty(prettyHelp)),
 			Run: runUpdateFrontmatter},
 		{Name: "write-doc", Effect: "vault_write",
 			Summary: "Create a registered doc, replace, append to or delete one section of its body, or replace one passage of it, with the markdown body on stdin " +

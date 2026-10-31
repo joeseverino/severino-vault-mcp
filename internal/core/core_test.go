@@ -12,6 +12,7 @@ import (
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/config"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/core"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/frontmatter"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/gate"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/query"
@@ -661,6 +662,40 @@ func TestSetFrontmatterRegistersABlockWithoutDocID(t *testing.T) {
 	tk.Write(t, filepath.Join(root, "01 Projects", "stub2.md"), "---\ntags: [ci]\n---\n# Stub 2\n")
 	if r := core.SetFrontmatter(tk.Vault(root), "01 Projects/stub2.md", write.With("doc_id", "note-stub")); r.Bool("ok") || !strings.Contains(r.Str("error"), "already exists") {
 		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// Without relative_path, doc_id names the doc as every tool names one, and
+// is no change to it; with relative_path naming a file without frontmatter,
+// doc_id is still the id it registers under.
+func TestSetFrontmatterNamesTheDocByDocIDAlone(t *testing.T) {
+	root := tk.FakeVault(t)
+	v := tk.Vault(root)
+	rel := "03 Runbooks/Add Nginx Proxy Host.md"
+	for ref, status := range map[string]string{"rb-add-nginx-proxy-host": "deprecated", "Add Nginx Proxy Host": "draft", rel: "active"} {
+		r := core.SetFrontmatter(v, "", write.With("doc_id", ref, "status", status))
+		if !r.Bool("ok") {
+			t.Fatalf("%s: %s", ref, jsonx.Compact(r))
+		}
+		fm := frontmatter.NewNote(tk.Read(t, filepath.Join(root, rel))).FM
+		if fm.Str("status") != status || fm.Str("doc_id") != "rb-add-nginx-proxy-host" {
+			t.Fatalf("%s: status %q doc_id %q", ref, fm.Str("status"), fm.Str("doc_id"))
+		}
+	}
+	missing := core.SetFrontmatter(v, "", write.With("doc_id", "note-nowhere", "status", "draft"))
+	if missing.Bool("ok") || !strings.Contains(jsonx.Compact(missing), `relative_path`) {
+		t.Fatal(jsonx.Compact(missing))
+	}
+	if r := core.SetFrontmatter(v, "", write.With("status", "draft")); r.Bool("ok") || !strings.Contains(r.Str("error"), "doc_id or relative_path") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	tk.Write(t, filepath.Join(root, "01 Projects", "stub.md"), "# Stub\n")
+	set := write.With("doc_id", "note-stub", "title", "Stub", "doc_type", "architecture_note", "system", "Stub")
+	if r := core.SetFrontmatter(v, "01 Projects/stub.md", set); !r.Bool("ok") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	if fm := frontmatter.NewNote(tk.Read(t, filepath.Join(root, "01 Projects", "stub.md"))).FM; fm.Str("doc_id") != "note-stub" {
+		t.Fatal("stub not registered under note-stub")
 	}
 }
 

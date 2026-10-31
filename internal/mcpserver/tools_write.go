@@ -20,14 +20,18 @@ func createArgs(fields []schema.Field) []write.Arg {
 
 func (h *handlers) setFrontmatter(fields []schema.Field) coreTool {
 	fargs := setArgs(fields)
+	props := frontmatterProps(fargs)
+	if props.Has("doc_id") {
+		props.Set("doc_id", optStr(core.SetDocIDHelp))
+	}
 	input := object(jsonx.New(
-		"relative_path", str(core.DocRefHelp("The doc")+" A file without frontmatter yet goes by its vault path."),
+		"relative_path", optStr(core.DocRefHelp("The doc")+" A file without frontmatter yet goes by its vault path. Omit to name the doc by doc_id."),
 		"vault", h.vaultProp("Which vault."),
 		write.UnsetKey, strList(write.UnsetHelp),
-	).Merge(frontmatterProps(fargs)), []string{"relative_path"})
+	).Merge(props), nil)
 	return coreTool{"set_frontmatter", descSet, input, func(p *params) (*jsonx.Obj, error) {
 		v := h.vault(p)
-		rel := p.required("relative_path")
+		rel := p.str("relative_path")
 		c := readChanges(p, fargs)
 		if p.err != nil {
 			return nil, p.err
@@ -144,9 +148,11 @@ func readChanges(p *params, fargs []write.Arg) write.Changes {
 
 const descSet = `Create or update a doc's frontmatter, validated against the vault's schema.
 
-A file without frontmatter gets a new block (doc_id, title, doc_type and
-system required; environment, status and sensitivity default to other,
-active, internal). doc_id starts with one of the vault's doc_id prefixes; a
+Name a registered doc by doc_id alone (its doc_id, title or vault path) or by
+relative_path. A file without frontmatter goes by relative_path, and a doc_id
+given with it is the new block's id. The new block needs doc_id, title,
+doc_type and system; environment, status and sensitivity default to other,
+active, internal. doc_id starts with one of the vault's doc_id prefixes; a
 refused create names those and every other problem at once. With frontmatter, omitted fields stay and doc_id never
 changes once set. A list field is replaced whole, or edited with add_<field>
 and remove_<field>. unset removes fields from the block by name, with any

@@ -157,6 +157,22 @@ func TestUpdateFrontmatterEmptySetClears(t *testing.T) {
 	}
 }
 
+func TestUpdateFrontmatterNamesTheDocByDocIDAlone(t *testing.T) {
+	root := tk.FakeVault(t)
+	path := filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md")
+	for ref, status := range map[string]string{"rb-add-nginx-proxy-host": "deprecated", "Add Nginx Proxy Host": "draft", "03 Runbooks/Add Nginx Proxy Host.md": "active"} {
+		if code, out, _ := run(t, root, "", "update-frontmatter", "--doc-id", ref, "--status", status); code != 0 {
+			t.Fatalf("%s: %d %s", ref, code, out)
+		}
+		if fm := frontmatter.NewNote(tk.Read(t, path)).FM; fm.Str("status") != status || fm.Str("doc_id") != "rb-add-nginx-proxy-host" {
+			t.Fatalf("%s: status %q doc_id %q", ref, fm.Str("status"), fm.Str("doc_id"))
+		}
+	}
+	if code, out, _ := run(t, root, "", "update-frontmatter", "--status", "draft"); code != 1 || !strings.Contains(out, "doc_id or relative_path") {
+		t.Fatal(code, out)
+	}
+}
+
 func TestUpdateFrontmatterUnsetRemovesAFieldAndRefusesARequiredOne(t *testing.T) {
 	root := tk.FakeVault(t)
 	rel := "03 Runbooks/Add Nginx Proxy Host.md"
