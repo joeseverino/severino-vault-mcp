@@ -186,7 +186,8 @@ closest project).
   `all=true` every project's queue, `links={"branch": ...}` the items on
   exactly that branch, in whichever queue holds them, `contains=...` the
   items whose id or text holds it (`"163"` finds `hq-163`; an id, `"hq-1"`,
-  finds that item and the texts naming it, never `hq-10`).
+  finds that item and the texts naming it, never `hq-10`), in the session's
+  project when no queue is named.
   `id="hq-479,hq-480"` reads those items whole from whichever queue holds
   them, closed ones too, in that order, with no queue named; an id no queue
   holds comes back in `missing`. Read an item this way, never by `contains`

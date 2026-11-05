@@ -170,6 +170,11 @@ call is refused with the call that puts it inside `links`.
 
 `list` reads the queue its call names, every queue with `all=true`, or the
 items `id` names: one id or several, comma-separated (`id="ex-1,ex-4"`).
+A list by `contains` that names no queue (no `project`, `repo`, `cwd`,
+`all`, `agent`, `origin` or `links`) reads the queue of the caller's own
+directory: the session's project root (`CLAUDE_PROJECT_DIR`, as the
+prompts find it) on the MCP tool, the working directory on the CLI. With
+neither it is refused, as any list naming no queue is.
 A list by `id` needs no `project`, `repo` or `cwd`; it finds each item in
 whichever queue holds it (also under a prefix its project used before its
 `queue_prefix` changed), includes every status unless `status` is given,

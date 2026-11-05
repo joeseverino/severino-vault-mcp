@@ -46,7 +46,7 @@ func (h *handlers) queue() coreTool {
 		"ready", boolean("list: only open next and follow-up items whose blocked_by are all closed or dropped, by priority "+
 			"(no priority between medium and low) and then the order they are filed in."),
 		"contains", optStr("list: only items whose id or text contains this (case-insensitive): \"163\" finds hq-163; an id (hq-1) matches only "+
-			"that item and texts naming it, never hq-10. Read one item with id instead."),
+			"that item and texts naming it, never hq-10. With no project, repo, cwd or all it reads the session's project's queue. Read one item with id instead."),
 		"limit", integer(queueLimit, "list: most items to return; 0 for all; `count` is all that matched and `counts` those by kind and by status."),
 		"claim", boolean("set: take the item for owner (and agent) only if no other owner or agent holds it and it is not done; it becomes open."),
 		"release", boolean("set: hand the item back to the queue: no agent or owner, kind next (from delegated), status open. With id, agent names the holder it must have."),
@@ -86,6 +86,7 @@ func queueArgs(p *params) core.QueueArgs {
 		Kind:          p.str("kind"),
 		Status:        p.str("status"),
 		Contains:      p.str("contains"),
+		Here:          sessionDir(),
 		Resolution:    p.str("resolution"),
 		Into:          p.str("into"),
 		Text:          p.opt("text"),

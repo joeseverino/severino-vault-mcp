@@ -561,6 +561,8 @@ func runQueue(c *Ctx, p Parsed) int {
 		Contains: p.Str("contains"), Limit: p.Int("limit"), Claim: p.Bool("claim"), Release: p.Bool("release"), Resolution: p.Str("resolution"), Into: p.Str("into"),
 		View: view(p),
 	}
+	// A CLI run has no session; the directory it runs in stands for one.
+	q.Here, _ = os.Getwd()
 	if p.Has("items") {
 		q.Items = []core.QueueClose{}
 		for _, v := range p.List("items") {

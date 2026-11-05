@@ -81,9 +81,13 @@ type QueueArgs struct {
 	Status             string
 	Ready              bool
 	Contains           string
-	Limit              int
-	Claim, Release     bool
-	Resolution         string
+	// Here is the caller's own directory: the session's project root on
+	// MCP, the working directory on the CLI, "" when there is none. A list
+	// by contains that names no queue reads the one Here resolves to.
+	Here           string
+	Limit          int
+	Claim, Release bool
+	Resolution     string
 	// Into is the item a merge folds ID into.
 	Into string
 	// Items closes several items at once; nil is a close of one by ID or Agent.
@@ -2490,6 +2494,9 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 		return s.listIDs(a, m, keep, withBlockers)
 	}
 	scoped := a.Project != "" || a.Repo != "" || a.Cwd != ""
+	if !scoped && !a.All && a.Contains != "" && a.Here != "" && a.Agent == "" && a.Origin == "" && len(a.Links) == 0 {
+		a.Cwd, scoped = a.Here, true
+	}
 	var targets []queueProject
 	fallback := ""
 	switch {

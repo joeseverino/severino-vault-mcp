@@ -270,7 +270,7 @@ func init() {
 				{Name: "--priority", Help: "add, set: one of " + strings.Join(queue.Priorities, ", ") + " ('' removes it on set). list: the items with this priority ('' for none).", TakesValue: true},
 				{Name: "--status", Help: "set: open or returned. close: closed (default) or dropped. list: comma-separated statuses or all (default open,returned).", TakesValue: true},
 				{Name: "--ready", Help: "list: open next and follow-up items whose blockers are all closed or dropped, by priority (none between medium and low), then in the order filed."},
-				{Name: "--contains", Help: "list: items whose id or text contains this (case-insensitive), so 163 finds hq-163; an id (hq-1) matches that item and texts naming it, never hq-10.", TakesValue: true},
+				{Name: "--contains", Help: "list: items whose id or text contains this (case-insensitive), so 163 finds hq-163; an id (hq-1) matches that item and texts naming it, never hq-10. With no --project, --repo, --cwd or --all it reads the queue of the directory it runs in.", TakesValue: true},
 				{Name: "--limit", Help: "list: most items to print (default 0: all); count and counts (by kind and status) cover every match.", TakesValue: true, Int: true, Default: "0"},
 				{Name: "--claim", Help: "set: take the item for --owner (and --agent) only if no other owner or agent holds it and it is not done; it becomes open."},
 				{Name: "--release", Help: "set: hand the item back to the queue: no agent or owner, kind next (from delegated), status open. With an id, --agent names the holder it must have."},

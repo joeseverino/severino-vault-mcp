@@ -291,3 +291,24 @@ func TestQueueMergeAndMoveThroughTheCLI(t *testing.T) {
 		t.Fatal(exit, out)
 	}
 }
+
+// queue list --contains with no queue named reads the queue of the
+// directory the CLI runs in.
+func TestQueueListContainsDefaultsToTheWorkingDirectory(t *testing.T) {
+	root := tk.Dir(t)
+	tk.Doc(t, filepath.Join(root, "01 Projects/Example Tracker/index.md"),
+		"doc_id: project-example-tracker\ntitle: Example Tracker\ndoc_type: architecture_note\nsystem: Example\n"+
+			"environment: other\nstatus: active\nsensitivity: internal\nqueue_prefix: ex\nrepos: [example-tracker]", "# Example Tracker\n")
+	for _, project := range []string{"ex", "backlog"} {
+		if exit, out, _ := run(t, root, "", "queue", "add", "--project", project, "--kind", "next", "--text", "Fix the importer in "+project); exit != 0 {
+			t.Fatal(out)
+		}
+	}
+	repo := filepath.Join(tk.Dir(t), "example-tracker")
+	tk.Write(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+	t.Chdir(repo)
+	exit, out, _ := run(t, root, "", "queue", "list", "--contains", "importer", "--fields", "id")
+	if r := decode(t, out); exit != 0 || r.Str("project") != "Example Tracker" || jsonx.Compact(tk.Get(r, "items")) != `[{"id":"ex-1"}]` {
+		t.Fatal(exit, out)
+	}
+}

@@ -62,9 +62,13 @@ func (h *handlers) registerPrompts(s *mcp.Server) {
 	}
 }
 
+// sessionDir is the session's project root, or "" when the client did not
+// say: the one lookup the prompts and the queue tool's default share.
+func sessionDir() string { return os.Getenv(projectDirEnv) }
+
 // projectDir is the session's project root, or the reason there is none.
 func projectDir(arg string) (string, string) {
-	if dir := os.Getenv(projectDirEnv); dir != "" {
+	if dir := sessionDir(); dir != "" {
 		return dir, ""
 	}
 	return "", "The client did not say which project this session is in (" + projectDirEnv + " is unset); give one as the " + arg + " argument."

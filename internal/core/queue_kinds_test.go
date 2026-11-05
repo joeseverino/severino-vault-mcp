@@ -1,6 +1,8 @@
 package core_test
 
 import (
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/core"
@@ -98,4 +100,19 @@ func TestListGivesEachBlockersStatusWithBlockedBy(t *testing.T) {
 			t.Fatal(jsonx.Compact(r))
 		}
 	}
+}
+
+// A list by contains that names no queue reads the queue of the caller's own
+// directory, and is refused, as before, when the caller has none.
+func TestListByContainsDefaultsToTheCallersProject(t *testing.T) {
+	_, v := queueVault(t)
+	mine := add(t, v, "Example Tracker", "next", "Fix the importer")
+	add(t, v, "example-site", "next", "Fix the importer page")
+	dir := filepath.Join(t.TempDir(), "example-tracker")
+	tk.Write(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Contains: "importer", Here: dir}))
+	if r.Str("project") != "Example Tracker" || !slices.Equal(ids(r), []string{mine}) {
+		t.Fatal(jsonx.Compact(r))
+	}
+	refusedWith(t, core.Queue(v, core.QueueArgs{Action: "list", Contains: "importer"}), "name the queue")
 }

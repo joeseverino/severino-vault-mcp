@@ -33,6 +33,9 @@ func TestMain(m *testing.M) {
 		runFakeProvider(name)
 		return
 	}
+	// Claude Code gives every process it starts, a test run included, the
+	// session's project root; a test that wants one sets it itself.
+	_ = os.Unsetenv(projectDirEnv)
 	os.Exit(m.Run())
 }
 

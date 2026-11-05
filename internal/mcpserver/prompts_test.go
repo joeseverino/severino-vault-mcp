@@ -115,3 +115,26 @@ func TestAPromptWithoutAProjectNamesItsArgument(t *testing.T) {
 		}
 	}
 }
+
+// The queue tool's list by contains, with no queue named, reads the
+// session's project the prompts find, and is refused without one.
+func TestQueueContainsDefaultsToTheSessionsProject(t *testing.T) {
+	s, dir := promptVault(t, "internal")
+	for _, args := range []map[string]any{
+		{"action": "add", "project": "ex", "kind": "next", "text": "Fix the importer"},
+		{"action": "add", "project": "backlog", "kind": "next", "text": "Fix the importer elsewhere"},
+	} {
+		if r, isErr := call(t, s, "queue", args); isErr || !r.Bool("ok") {
+			t.Fatal(jsonx.Compact(r))
+		}
+	}
+	t.Setenv(projectDirEnv, dir)
+	r, _ := call(t, s, "queue", map[string]any{"action": "list", "contains": "importer", "fields": []string{"id"}})
+	if !r.Bool("ok") || r.Str("project") != "Example Tracker" || jsonx.Compact(tk.Get(r, "items")) != `[{"id":"ex-1"}]` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	t.Setenv(projectDirEnv, "")
+	if r, _ := call(t, s, "queue", map[string]any{"action": "list", "contains": "importer"}); r.Bool("ok") {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
