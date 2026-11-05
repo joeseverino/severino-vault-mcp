@@ -189,9 +189,25 @@ inline limit; only a whole body asked for with `fields=["body"]` can pass it.
 
 How an agent should use them (find before prose, answer in the doc's words,
 the sensitivity rules, writes) is the `vault` skill, `skills/vault/SKILL.md`;
-the server's instructions point to it. The server serves tools only;
+the server's instructions point to it. The server serves no resources;
 `read_doc` reads the Quick Index (`report-playbook-mcp-index`) and every
 other doc by its doc_id.
+
+## Prompts
+
+Two prompts are commands you type in Claude Code, which lists them as
+`/severino-vault-mcp:queue` and `/severino-vault-mcp:lessons`:
+
+- `queue` lists the open items of the queue of the project the session runs
+  in (`/severino-vault-mcp:queue backlog` names another).
+- `lessons` lists the open entries of the Agent Lessons log note that name
+  the session's repository (`/severino-vault-mcp:lessons <repo>` names
+  another).
+
+Each reads the list through its tool, so the model calls none, and cuts each
+text as `queue list` does. Claude Code hands the list to the model as your
+turn, and the message asks it to show the list as it is. The contract is in
+[`docs/ai-tool-contract.md`](docs/ai-tool-contract.md#prompts).
 
 ## CLI
 

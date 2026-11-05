@@ -416,7 +416,7 @@ func (s *queueStore) resolve(a QueueArgs) (p queueProject, fallback string, fail
 		return s.byRepo(a, []string{a.Repo}, a.Repo, "repo "+strconv.Quote(a.Repo))
 	case a.Cwd != "":
 		names, _ := repoCandidates(a.Cwd)
-		return s.byRepo(a, names, repoName(a.Cwd), "cwd "+strconv.Quote(a.Cwd))
+		return s.byRepo(a, names, RepoName(a.Cwd), "cwd "+strconv.Quote(a.Cwd))
 	}
 	return p, "", failNext("name the queue: give project, repo or cwd", qcall("action", a.Action, "cwd", "<the session's working directory>"))
 }
@@ -516,10 +516,10 @@ func (s *queueStore) byRepo(a QueueArgs, candidates []string, repo, what string)
 		qcall("action", a.Action, "project", backlogProject)+" only for work no project owns")
 }
 
-// repoName is the repository cwd belongs to: the nearest folder holding
+// RepoName is the repository cwd belongs to: the nearest folder holding
 // .git (its main checkout's folder for a git worktree), or cwd's own folder
 // when none is found above it.
-func repoName(cwd string) string {
+func RepoName(cwd string) string {
 	names, root := repoCandidates(cwd)
 	return names[max(root, 0)]
 }
@@ -958,7 +958,7 @@ func itemObj(it queue.Item, project string) *jsonx.Obj {
 func originRepo(s string) string {
 	s = pystr.Strip(s)
 	if strings.ContainsAny(s, `/\`) || s == "." || s == ".." {
-		return repoName(s)
+		return RepoName(s)
 	}
 	return s
 }
@@ -1772,7 +1772,7 @@ func (s *queueStore) warnNamed(out *jsonx.Obj) *jsonx.Obj {
 			if x.ID == id || x.Resolution == "merged into "+id || x.Resolution == "moved to "+id || !namesID(strings.ToLower(x.Resolution), id) {
 				continue
 			}
-			named = append(named, fmt.Sprintf("%s (%s): %s", x.ID, x.Resolution, gist(x.Text)))
+			named = append(named, fmt.Sprintf("%s (%s): %s", x.ID, x.Resolution, Gist(x.Text)))
 		}
 	}
 	if len(named) == 0 {
@@ -2329,11 +2329,11 @@ func recorded(resolution, given string) bool {
 // gistChars is about how much of an item's text the default list shows.
 const gistChars = 300
 
-// gist is the text the default list shows: the whole text when it fits in
+// Gist is the text the default list shows: the whole text when it fits in
 // gistChars, else its first clause (up to the first "; ") when that clause
 // fills at least a third of gistChars, else its words up to gistChars. A cut text
 // ends in "…"; fields with text gives it whole.
-func gist(s string) string {
+func Gist(s string) string {
 	if utf8.RuneCountInString(s) <= gistChars {
 		return s
 	}
@@ -2489,7 +2489,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 		case a.Repo != "":
 			origins = []string{a.Repo}
 		case a.Cwd != "":
-			origins = []string{repoName(a.Cwd)}
+			origins = []string{RepoName(a.Cwd)}
 		default:
 			origins = targets[0].repos
 		}
@@ -2521,7 +2521,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			}
 			o := itemObj(it, p.name)
 			if m != nil && a.Fields == nil {
-				o.Set("text", gist(it.Text))
+				o.Set("text", Gist(it.Text))
 			}
 			matched.add(it, o)
 		}

@@ -569,6 +569,32 @@ text}` for an entry it closed, or a failure envelope (`error` prefixed
 refused. The call's `ok` is false when any item was refused, the others
 closed; when none closed, nothing is written.
 
+## Prompts
+
+Two prompts are commands a person runs; Claude Code lists a server's prompt
+as `/<server>:<prompt>` and runs `/mcp__<server>__<prompt>` too, so with the
+server registered as `severino-vault-mcp` they are
+`/severino-vault-mcp:queue` and `/severino-vault-mcp:lessons`. Each answers
+one `user` message read from the labs vault through the tool that owns the
+list, so the model loads and calls no tool for it:
+
+| Prompt | Lists | Argument |
+|---|---|---|
+| `queue` | `queue(action="list", cwd=<project dir>)`: the open and returned items, each text cut as that list cuts it | `project`: another queue, as `queue` takes `project` |
+| `lessons` | `log_entries(doc_id="Agent Lessons", contains=<repo>)`: the open entries naming the repository, each text cut the same way, with its line | `repo`: another repository's name |
+
+The project directory is `CLAUDE_PROJECT_DIR`, which Claude Code sets in the
+server's environment to the session's project root, and `<repo>` is the
+repository that directory belongs to (a worktree's main checkout), as `cwd`
+resolves it. MCP roots would name it too, but SEP-2577 deprecates roots as of
+the 2026-07-28 protocol. Without the variable or an argument, the message
+names the argument to give. A restricted lessons note is refused as
+`log_entries` refuses it.
+
+Claude Code adds the message to the conversation as a hidden user turn that
+the model answers, so the message ends by asking for the list exactly as it
+is, with no tools and nothing else.
+
 ## Section edits
 
 `write_doc` modes `replace_section`, `append_section` and `delete_section` (CLI

@@ -235,7 +235,7 @@ func TestAResumedSessionKeepsTheListenStream(t *testing.T) {
 	f := newFront(serverIn, serverOut, nil, io.Discard)
 	meta := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"c","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}`
 	f.resume(handoff{
-		Listens: []json.RawMessage{json.RawMessage(`{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{` + meta + `,"notifications":{"toolsListChanged":true,"resourcesListChanged":true}}}`)},
+		Listens: []json.RawMessage{json.RawMessage(`{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{` + meta + `,"notifications":{"toolsListChanged":true,"promptsListChanged":true,"resourcesListChanged":true}}}`)},
 		Next:    "{",
 	})
 	ss, err := newServer(reg, serverLog(t), nil).Connect(context.Background(), f.transport(), &mcp.ServerSessionOptions{State: &f.state})
@@ -286,9 +286,9 @@ func TestAResumedSessionKeepsTheListenStream(t *testing.T) {
 	// The rest of the message whose first byte the old process read.
 	send(`"jsonrpc":"2.0","id":8,"method":"tools/list","params":{` + meta + `}}`)
 	// The listen asks for resources too, which this server doesn't serve,
-	// so the stream hears only of the tools.
+	// so the stream hears only of the tools and the prompts.
 	var changed []string
-	for range 2 {
+	for range 3 {
 		m := next()
 		switch {
 		case m["method"] == "notifications/subscriptions/acknowledged":
@@ -307,7 +307,7 @@ func TestAResumedSessionKeepsTheListenStream(t *testing.T) {
 		}
 	}
 	slices.Sort(changed)
-	if !slices.Equal(changed, []string{"notifications/tools/list_changed"}) {
+	if !slices.Equal(changed, []string{"notifications/prompts/list_changed", "notifications/tools/list_changed"}) {
 		t.Fatal(changed)
 	}
 	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
@@ -382,8 +382,8 @@ func envList(env config.Env) []string {
 // with initialize, or as Claude Code does, with server/discover and a
 // subscriptions/listen stream it holds open for the tool list. The call after
 // each new binary lands is answered by that binary in the same process, and
-// the client is told to list the tools again, on its listen stream when it
-// has one.
+// the client is told to list the tools and the prompts again, on its listen
+// stream when it has one.
 func TestAnInstalledBuildTakesOverARunningSession(t *testing.T) {
 	dir := tk.Dir(t)
 	old, next := build(t, dir, "e2e-old"), build(t, dir, "e2e-new")
@@ -398,14 +398,16 @@ func TestAnInstalledBuildTakesOverARunningSession(t *testing.T) {
 			cmd.Env = envList(tk.Env(root))
 			stderr := &lockedBuffer{}
 			cmd.Stderr = stderr
-			relisted := make(chan struct{}, 1)
+			relisted, reprompted := make(chan struct{}, 1), make(chan struct{}, 1)
+			signal := func(c chan struct{}) {
+				select {
+				case c <- struct{}{}:
+				default:
+				}
+			}
 			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ClientOptions{
-				ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
-					select {
-					case relisted <- struct{}{}:
-					default:
-					}
-				},
+				ToolListChangedHandler:   func(context.Context, *mcp.ToolListChangedRequest) { signal(relisted) },
+				PromptListChangedHandler: func(context.Context, *mcp.PromptListChangedRequest) { signal(reprompted) },
 			})
 			s, err := client.Connect(context.Background(), &mcp.CommandTransport{Command: cmd},
 				&mcp.ClientSessionOptions{ProtocolVersion: version})
@@ -432,10 +434,12 @@ func TestAnInstalledBuildTakesOverARunningSession(t *testing.T) {
 				if !strings.Contains(stderr.String(), "build "+label+" took over the session") {
 					t.Fatalf("%s did not take over:\n%s", label, stderr)
 				}
-				select {
-				case <-relisted:
-				case <-time.After(10 * time.Second):
-					t.Fatalf("after %s the client was not told to list the tools again", label)
+				for list, c := range map[string]chan struct{}{"tools": relisted, "prompts": reprompted} {
+					select {
+					case <-c:
+					case <-time.After(10 * time.Second):
+						t.Fatalf("after %s the client was not told to list the %s again", label, list)
+					}
 				}
 				if got := names(tools(t, s)); !slices.Equal(got, coreTools) {
 					t.Fatal(got)

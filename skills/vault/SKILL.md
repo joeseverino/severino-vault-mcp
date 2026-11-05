@@ -239,6 +239,11 @@ closest project).
 
 `log_entries` stays the tool for append-only log notes such as lessons.
 
+The user lists a queue or the lessons himself with the server's prompts
+(`/severino-vault-mcp:queue`, `/severino-vault-mcp:lessons`). The list
+reaches you as his turn, ending with a request to show it as it is: reply
+with the list alone, with no tool call.
+
 ## From a shell
 
 Where the tools are not loaded (a hook, a script), the `severino-vault-mcp`

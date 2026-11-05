@@ -97,7 +97,7 @@ func serve(ctx context.Context, reg *vaults.Registry, in io.Reader, out io.Write
 	}
 	if resumed != nil {
 		fmt.Fprintf(log, "severino-vault-mcp: build %s took over the session from the binary it replaced\n", Version())
-		if err := f.toolsChanged(); err != nil {
+		if err := f.listsChanged(); err != nil {
 			return err
 		}
 	}
@@ -128,6 +128,7 @@ func newServer(reg *vaults.Registry, log io.Writer, bin *binaryWatch) *mcp.Serve
 			SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.CacheScope = "private" }})
 	h := &handlers{reg: reg, bin: bin, log: log}
 	taken := h.registerCore(s)
+	h.registerPrompts(s)
 	for _, p := range reg.Providers {
 		for _, tool := range p.Tools {
 			if taken[tool.Name] {

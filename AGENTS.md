@@ -88,8 +88,8 @@ docs/                    architecture, safety model, tool contract, testing and 
   Code plugin (`.claude-plugin/plugin.json`, `.mcp.json`).
 - `tests/golden/`: `schema.json`, `labs.schema.json` (`schema --json-schema`,
   the interface for off-the-shelf validators and editors), `cli-describe.json`,
-  `mcp-tools.txt`. A diff there is a deliberate contract change; regenerate
-  with the binary. The JSON Schema derives from `Profile.Settable`; a test
+  `mcp-tools.txt`, `mcp-prompts.txt`. A diff there is a deliberate contract
+  change; regenerate with the binary. The JSON Schema derives from `Profile.Settable`; a test
   holds it to `Profile.Check`'s verdict on every fixture doc.
 - README's tool table, between its `tools:begin`/`tools:end` markers, is
   generated from the registered tools (name and the description's first

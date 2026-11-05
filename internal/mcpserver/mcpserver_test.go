@@ -421,19 +421,40 @@ func TestProviderSpecsFromConfig(t *testing.T) {
 
 // The registered tool names are a contract Claude Code binds to:
 // tests/golden/mcp-tools.txt, composed as labs plus an empty edu vault.
-// SVMC_UPDATE_GOLDEN=1 rewrites it.
 func TestToolNamesMatchTheGolden(t *testing.T) {
 	root := tk.Dir(t)
 	env := tk.Env(root, "SVMC_EDU_CONFIG", eduConfig(t, root))
-	got := strings.Join(names(tools(t, connect(t, vaults.Build(context.Background(), env, io.Discard)))), "\n") + "\n"
+	matchGolden(t, "mcp-tools.txt", names(tools(t, connect(t, vaults.Build(context.Background(), env, io.Discard)))))
+}
+
+// The prompt names are the slash commands a person types in Claude Code:
+// tests/golden/mcp-prompts.txt.
+func TestPromptNamesMatchTheGolden(t *testing.T) {
+	reg, _ := labsOnly(t)
+	var got []string
+	for p, err := range connect(t, reg).Prompts(context.Background(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p.Name)
+	}
+	slices.Sort(got)
+	matchGolden(t, "mcp-prompts.txt", got)
+}
+
+// matchGolden holds names, one per line, to tests/golden/<file>;
+// SVMC_UPDATE_GOLDEN=1 rewrites it.
+func matchGolden(t *testing.T, file string, names []string) {
+	t.Helper()
+	got := strings.Join(names, "\n") + "\n"
 	wd, _ := os.Getwd()
-	path := filepath.Join(wd, "..", "..", "tests", "golden", "mcp-tools.txt")
+	path := filepath.Join(wd, "..", "..", "tests", "golden", file)
 	if os.Getenv("SVMC_UPDATE_GOLDEN") == "1" { // mise run golden:update
 		tk.Write(t, path, got)
 	}
 	golden, err := os.ReadFile(path)
 	if err != nil || got != string(golden) {
-		t.Fatalf("tool names drifted:\n%s", got)
+		t.Fatalf("%s drifted:\n%s", file, got)
 	}
 }
 

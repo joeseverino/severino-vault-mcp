@@ -12,7 +12,7 @@ binary, so a change to one of these shapes is a contract change for its reader.
 | `tools doctor` | `--fingerprint` | Hashes the binary's embedded Go sources so a stale install can be told from the source tree. `go run ./cmd/severino-vault-mcp --fingerprint` is the source side. |
 | Editor and agent hooks | `queue`, `validate <path>...` | `validate` prints `<relative_path>: <problem>` lines and exits 1; it is silent for paths no local vault indexes. |
 
-`tests/golden/` pins `schema.json`, `labs.schema.json`, `cli-describe.json` and
-`mcp-tools.txt`; a diff there is a deliberate contract change. Outside writers
+`tests/golden/` pins `schema.json`, `labs.schema.json`, `cli-describe.json`,
+`mcp-tools.txt` and `mcp-prompts.txt`; a diff there is a deliberate contract change. Outside writers
 that append to a vault note follow the lock described in
 [`ai-tool-contract.md`](ai-tool-contract.md).
