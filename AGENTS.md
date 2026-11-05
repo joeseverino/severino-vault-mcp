@@ -36,7 +36,9 @@ TOML parser; nothing else.
   `schema.NotIn` or `Profile.FieldError`: `TestEnumWordingHasOneHome`;
   `core.Concepts` names each idea the tools share by one word, and no tool
   argument, result key or CLI argument is one of its synonyms:
-  `TestOneNamePerConcept`).
+  `TestOneNamePerConcept`; `sections.SplitResolution` and `sections.Resolve`
+  read and write a log entry's resolution at its last mark:
+  `TestOneResolutionMark`).
 
 ## Shape
 
