@@ -171,10 +171,11 @@ related_projects: [example-site]
 func TestARefusedFieldNamesWhatItMeant(t *testing.T) {
 	v := tk.Vault(tk.FakeVault(t))
 	for fields, want := range map[string]string{
-		"path":       `fields[0] is likely one of "obsidian_path", "heading_path"`,
-		"kind":       `fields[0] is likely "snippets.kind"`,
-		"doc_ids":    `fields[0] is likely "doc_id"`,
-		"snippets.x": `valid fields there are "line_number", "kind", "text"`,
+		"path":          `fields[0] is likely one of "relative_path", "heading_path"`,
+		"kind":          `fields[0] is likely "snippets.kind"`,
+		"doc_ids":       `fields[0] is likely "doc_id"`,
+		"obsidian_path": `fields[0] is likely "relative_path"`,
+		"snippets.x":    `valid fields there are "line_number", "kind", "text"`,
 	} {
 		r := core.Find(v, "nginx", core.FindArgs{By: "relevance", Limit: 10, Fields: []string{fields}})
 		if r.Bool("ok") || !strings.Contains(r.Str("error"), want) {
@@ -234,5 +235,19 @@ func TestATextFindRanksALongLogBelowTheRunbookAQueryIsAbout(t *testing.T) {
 		if hits := tk.IDs(tk.Hits(findBy(v, q, "text"), "hits")); len(hits) == 0 || hits[0] != want {
 			t.Errorf("%q: want %s first, got %v", q, want, hits)
 		}
+	}
+}
+
+// read_doc names a doc's vault path as every other tool does, and a field
+// named by a synonym is answered with that name.
+func TestReadDocNamesTheVaultPathRelativePath(t *testing.T) {
+	v := tk.Vault(tk.FakeVault(t))
+	r := core.ReadDoc(v, "rb-add-nginx-proxy-host", core.ReadArgs{Fields: []string{"relative_path"}})
+	if !strings.HasSuffix(r.Str("relative_path"), ".md") {
+		t.Fatalf("relative_path missing: %s", jsonx.Compact(r))
+	}
+	r = core.ReadDoc(v, "rb-add-nginx-proxy-host", core.ReadArgs{Fields: []string{"obsidian_path"}})
+	if r.Bool("ok") || !strings.Contains(r.Str("error"), `fields[0] is likely "relative_path"`) {
+		t.Fatalf("obsidian_path: %s", jsonx.Compact(r))
 	}
 }

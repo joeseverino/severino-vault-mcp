@@ -101,8 +101,8 @@ func TestMoveDocRenamesANonUniqueNameThenMovesItsFolder(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, auditDir)); !os.IsNotExist(err) {
 		t.Fatal("the old folder is still there")
 	}
-	hit := core.ReadDoc(v, auditID, core.ReadArgs{Fields: []string{"obsidian_path"}})
-	if !strings.Contains(hit.Str("obsidian_path"), final) {
+	hit := core.ReadDoc(v, auditID, core.ReadArgs{Fields: []string{"relative_path"}})
+	if !strings.Contains(hit.Str("relative_path"), final) {
 		t.Fatalf("the index still has the old path: %s", jsonx.Compact(hit))
 	}
 	if rel, problems, ok := core.CheckDoc(v, final); !ok || rel != final || len(problems) > 0 {

@@ -136,7 +136,7 @@ func createDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.
 }
 
 func existsProblem(rel string) string {
-	return "file already exists: " + rel + "; edit its body with write_doc mode replace_section or append_section"
+	return "file already exists: " + rel + "; edit its body with write_doc action replace_section or append_section"
 }
 
 func hasH1(body string) bool {
@@ -163,7 +163,7 @@ func EditSection(l *vault.Loader, relativePath, heading, body string, appendMode
 	}
 	return EditBody(l, relativePath, p, func(old, rel string) (string, *jsonx.Obj) {
 		return spliceSection(old, heading, body, appendMode, rel)
-	}, "mode", mode, "heading", pystr.Strip(heading))
+	}, "action", mode, "heading", pystr.Strip(heading))
 }
 
 // DeleteSection removes one section of an existing doc: the heading line and
@@ -173,13 +173,13 @@ func EditSection(l *vault.Loader, relativePath, heading, body string, appendMode
 func DeleteSection(l *vault.Loader, relativePath, heading string, p *schema.Profile) *jsonx.Obj {
 	return EditBody(l, relativePath, p, func(old, rel string) (string, *jsonx.Obj) {
 		return cutSection(old, heading, rel)
-	}, "mode", "delete_section", "heading", pystr.Strip(heading))
+	}, "action", "delete_section", "heading", pystr.Strip(heading))
 }
 
 func cutSection(body, heading, rel string) (string, *jsonx.Obj) {
 	needle := pystr.Strip(heading)
 	if needle == "" {
-		return "", jsonx.Fail("the text before the first heading is not a section; replace it with write_doc mode replace_section and heading \"\"")
+		return "", jsonx.Fail("the text before the first heading is not a section; replace it with write_doc action replace_section and heading \"\"")
 	}
 	b := sections.NewBody(body)
 	all := b.Headings()
@@ -334,7 +334,7 @@ func spliceSection(body, heading, content string, appendMode bool, rel string) (
 		return splicePreamble(body, b, all, content, appendMode), nil
 	}
 	if len(all) == 0 {
-		return "", jsonx.Fail(rel + " has no headings; create the doc's sections with write_doc mode create")
+		return "", jsonx.Fail(rel + " has no headings; create the doc's sections with write_doc action create")
 	}
 	// The index parses the body without its final newline; so does this, so
 	// a section's span here is the one read_doc returned.

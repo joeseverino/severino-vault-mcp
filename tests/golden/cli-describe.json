@@ -502,15 +502,15 @@
     },
     {
       "name": "write-doc",
-      "summary": "Create a registered doc, replace, append to or delete one section of its body, or replace one passage of it, with the markdown body on stdin (no frontmatter; none for delete_section and replace_text). The MCP write_doc tool: create validates the new frontmatter with the rules validate checks; the edit modes keep the frontmatter except last_reviewed, which becomes today. Restricted docs are refused.",
+      "summary": "Create a registered doc, replace, append to or delete one section of its body, or replace one passage of it, with the markdown body on stdin (no frontmatter; none for delete_section and replace_text). The MCP write_doc tool: create validates the new frontmatter with the rules validate checks; the edit actions keep the frontmatter except last_reviewed, which becomes today. Restricted docs are refused.",
       "args": [
         {
-          "name": "--mode",
+          "name": "--action",
           "positional": false,
           "required": false,
           "help": "create (default), replace_section, append_section, delete_section (no stdin) or replace_text (no stdin).",
           "flags": [
-            "--mode"
+            "--action"
           ],
           "takes_value": true
         },
@@ -538,7 +538,7 @@
           "name": "--heading",
           "positional": false,
           "required": false,
-          "help": "The section to edit (section modes), or to search (replace_text): a heading path or section slug as find and the read_doc outline give them, or a unique heading text; \"\" for the text before the first heading.",
+          "help": "The section to edit (section actions), or to search (replace_text): a heading path or section slug as find and the read_doc outline give them, or a unique heading text; \"\" for the text before the first heading.",
           "flags": [
             "--heading"
           ],

@@ -40,15 +40,15 @@ func TestFindDefaultHitIsTheLeanSet(t *testing.T) {
 			t.Fatalf("lean envelope kept %s: %s", k, jsonx.Compact(r))
 		}
 	}
-	if !r.Has("match_count") || !r.Has("mode") {
+	if !r.Has("match_count") || !r.Has("by") {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
 
 func TestFindFieldsSelectHitFields(t *testing.T) {
-	r := masked(tk.Vault(tk.FakeVault(t)), "nginx proxy", "relevance", "tags", "obsidian_path")
+	r := masked(tk.Vault(tk.FakeVault(t)), "nginx proxy", "relevance", "tags", "relative_path")
 	hit := tk.Hits(r, "hits")[0]
-	if !slices.Equal(hit.Keys(), []string{"doc_id", "title", "obsidian_path", "tags"}) {
+	if !slices.Equal(hit.Keys(), []string{"doc_id", "title", "relative_path", "tags"}) {
 		t.Fatalf("%v: fields keep the record's own order, the hit's name, and nothing else", hit.Keys())
 	}
 }

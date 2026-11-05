@@ -19,7 +19,7 @@ import (
 const rotateRel = "03 Runbooks/Rotate Example Token.md"
 
 func rotateArgs() core.WriteDocArgs {
-	return core.WriteDocArgs{Mode: "create", RelativePath: rotateRel, Body: "## Steps\n\n1. Run `x`.\n",
+	return core.WriteDocArgs{Action: "create", RelativePath: rotateRel, Body: "## Steps\n\n1. Run `x`.\n",
 		DocID: "rb-rotate-example-token",
 		New:   write.With("title", "Rotate Example Token", "doc_type", "runbook", "system", "homelab")}
 }
@@ -97,7 +97,7 @@ func TestWriteDocCreateRefusesWithoutWriting(t *testing.T) {
 }
 
 func sectionArgs(mode, heading, body string) core.WriteDocArgs {
-	return core.WriteDocArgs{Mode: mode, Heading: &heading, Body: body, DocID: "rb-backup-ops"}
+	return core.WriteDocArgs{Action: mode, Heading: &heading, Body: body, DocID: "rb-backup-ops"}
 }
 
 func splitHead(t *testing.T, text string) (string, string) {
@@ -112,7 +112,7 @@ func TestWriteDocReplaceSectionKeepsFrontmatterButLastReviewed(t *testing.T) {
 	mustOK(t, core.WriteDoc(v, rotateArgs()))
 	path := filepath.Join(root, rotateRel)
 	before := tk.Read(t, path)
-	r := mustOK(t, core.WriteDoc(v, core.WriteDocArgs{Mode: "replace_section", RelativePath: rotateRel, Heading: new("Steps"), Body: "1. Run `y`.\n"}))
+	r := mustOK(t, core.WriteDoc(v, core.WriteDocArgs{Action: "replace_section", RelativePath: rotateRel, Heading: new("Steps"), Body: "1. Run `y`.\n"}))
 	after := tk.Read(t, path)
 	if r.Str("doc_id") != "rb-rotate-example-token" || tk.Get(r, "wrote_bytes") != len(after) {
 		t.Fatal(jsonx.Compact(r))
@@ -181,14 +181,14 @@ func TestWriteDocSectionRefusals(t *testing.T) {
 	for want, a := range map[string]core.WriteDocArgs{
 		"no heading \"Goal\" in 03 Runbooks/Backup Ops.md; pass a heading path or section slug from read_doc's outline, or one of \"Routine operations\", \"Troubleshooting\", \"Troubleshooting\" exactly": sectionArgs("replace_section", "Goal", "x"),
 		"heading \"Troubleshooting\" appears 2 times": sectionArgs("replace_section", "Troubleshooting", "x"),
-		"mode \"append_section\" requires heading":    {Mode: "append_section", Body: "x", DocID: "rb-backup-ops"},
+		"action \"append_section\" requires heading":  {Action: "append_section", Body: "x", DocID: "rb-backup-ops"},
 		"body is empty": sectionArgs("append_section", "Routine operations", "\n"),
-		"frontmatter fields only apply to mode \"create\"":                                              {Mode: "replace_section", Heading: new("Routine operations"), Body: "x", DocID: "rb-backup-ops", New: write.With("status", "draft")},
-		"no doc has the doc_id, title or vault path \"rb-nope\"":                                        {Mode: "replace_section", Heading: new("Goal"), Body: "x", DocID: "rb-nope"},
-		"no registered doc at 01 Projects/untagged.md":                                                  {Mode: "replace_section", Heading: new("Untagged"), Body: "x", RelativePath: "01 Projects/untagged.md"},
-		"unknown mode \"rewrite\"":                                                                      {Mode: "rewrite", Body: "x"},
-		"infra-local-pki is restricted; rerun with include_restricted=True":                             {Mode: "replace_section", Heading: new("Local PKI"), Body: "x", DocID: "infra-local-pki"},
-		"infra-local-pki is restricted and the unlock was refused: Restricted unlock is not configured": {Mode: "replace_section", Heading: new("Local PKI"), Body: "x", IncludeRestricted: true, DocID: "infra-local-pki"},
+		"frontmatter fields only apply to action \"create\"":                                            {Action: "replace_section", Heading: new("Routine operations"), Body: "x", DocID: "rb-backup-ops", New: write.With("status", "draft")},
+		"no doc has the doc_id, title or vault path \"rb-nope\"":                                        {Action: "replace_section", Heading: new("Goal"), Body: "x", DocID: "rb-nope"},
+		"no registered doc at 01 Projects/untagged.md":                                                  {Action: "replace_section", Heading: new("Untagged"), Body: "x", RelativePath: "01 Projects/untagged.md"},
+		"unknown action \"rewrite\"":                                                                    {Action: "rewrite", Body: "x"},
+		"infra-local-pki is restricted; rerun with include_restricted=True":                             {Action: "replace_section", Heading: new("Local PKI"), Body: "x", DocID: "infra-local-pki"},
+		"infra-local-pki is restricted and the unlock was refused: Restricted unlock is not configured": {Action: "replace_section", Heading: new("Local PKI"), Body: "x", IncludeRestricted: true, DocID: "infra-local-pki"},
 	} {
 		r := core.WriteDoc(v, a)
 		if r.Bool("ok") || !strings.Contains(r.Str("error"), want) {
@@ -205,7 +205,7 @@ func TestWriteDocSectionRefusesFrontmatterThatNoLongerValidates(t *testing.T) {
 	path := filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md")
 	tk.Write(t, path, strings.Replace(tk.Read(t, path), "status: active", "status: proposed", 1))
 	before := tk.Read(t, path)
-	r := core.WriteDoc(tk.Vault(root), core.WriteDocArgs{Mode: "replace_section", Heading: new("Goal"), Body: "x", DocID: "rb-add-nginx-proxy-host"})
+	r := core.WriteDoc(tk.Vault(root), core.WriteDocArgs{Action: "replace_section", Heading: new("Goal"), Body: "x", DocID: "rb-add-nginx-proxy-host"})
 	if r.Bool("ok") || !strings.Contains(r.Str("error"), "status \"proposed\" not in") || !strings.Contains(r.Str("error"), "set_frontmatter") {
 		t.Fatal(jsonx.Compact(r))
 	}
@@ -227,7 +227,7 @@ func sectionDoc(t *testing.T, root, body string) string {
 }
 
 func sectionOps(mode, heading, body string) core.WriteDocArgs {
-	return core.WriteDocArgs{Mode: mode, Heading: &heading, Body: body, DocID: "rb-section-ops"}
+	return core.WriteDocArgs{Action: mode, Heading: &heading, Body: body, DocID: "rb-section-ops"}
 }
 
 // big is an H2 past the token cap, so find splits it at its H3s; a heading
@@ -453,7 +453,7 @@ func TestWriteDocCreateNamesEveryProblemAtOnce(t *testing.T) {
 	decisionRecords(t, root)
 	v := tk.Vault(root)
 	rel := "02 Infrastructure/Pick A Queue.md"
-	r := core.WriteDoc(v, core.WriteDocArgs{Mode: "create", RelativePath: rel, Body: "---\nx: y\n---\n\nText.\n",
+	r := core.WriteDoc(v, core.WriteDocArgs{Action: "create", RelativePath: rel, Body: "---\nx: y\n---\n\nText.\n",
 		New: write.With("title", "Pick A Queue", "doc_type", "decision_record", "sensitivity", "secret")})
 	msg := r.Str("error")
 	for _, want := range []string{
@@ -482,7 +482,7 @@ func TestWriteDocCreateNamesEveryProblemAtOnce(t *testing.T) {
 
 func TestWriteDocCreateWithoutDocsOfItsTypeNamesOnlyThePrefixes(t *testing.T) {
 	root := tk.FakeVault(t)
-	r := core.WriteDoc(tk.Vault(root), core.WriteDocArgs{Mode: "create", RelativePath: "02 Infrastructure/Pick A Queue.md", Body: "Text.\n",
+	r := core.WriteDoc(tk.Vault(root), core.WriteDocArgs{Action: "create", RelativePath: "02 Infrastructure/Pick A Queue.md", Body: "Text.\n",
 		New: write.With("title", "Pick A Queue", "doc_type", "decision_record", "system", "homelab")})
 	if msg := r.Str("error"); r.Bool("ok") || !strings.HasSuffix(msg, "doc_id is needed: it starts with one of "+pystr.Quoted(schema.Labs.DocIDPrefixes)) {
 		t.Fatal(jsonx.Compact(r))

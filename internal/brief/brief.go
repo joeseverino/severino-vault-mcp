@@ -47,7 +47,7 @@ func Vault(l *vault.Loader, days, reviewAfterDays, recentLimit int) *jsonx.Obj {
 		}
 		if age, ok := ageDays(d.LastReviewed); ok && age > reviewAfterDays {
 			staleDocs = append(staleDocs, stale{jsonx.New(
-				"doc_id", d.DocID, "title", d.Title, "obsidian_path", d.RelativePath,
+				"doc_id", d.DocID, "title", d.Title, "relative_path", d.RelativePath,
 				"last_reviewed", d.LastReviewed, "age_days", age), age})
 		}
 	}

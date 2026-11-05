@@ -28,7 +28,7 @@ func statusDoc(t *testing.T) (*core.Vault, string) {
 }
 
 func textArgs(heading *string, old, repl string) core.WriteDocArgs {
-	return core.WriteDocArgs{Mode: "replace_text", DocID: "rb-backup-ops", Heading: heading, OldText: old, NewText: &repl}
+	return core.WriteDocArgs{Action: "replace_text", DocID: "rb-backup-ops", Heading: heading, OldText: old, NewText: &repl}
 }
 
 func TestReplaceTextChangesOnePassageAndStampsLastReviewed(t *testing.T) {
@@ -36,7 +36,7 @@ func TestReplaceTextChangesOnePassageAndStampsLastReviewed(t *testing.T) {
 	before := tk.Read(t, path)
 	r := mustOK(t, core.WriteDoc(v, textArgs(nil, "`audit` once upstream is closed;", "`audit` now passes.")))
 	after := tk.Read(t, path)
-	if r.Str("mode") != "replace_text" || r.Str("doc_id") != "rb-backup-ops" || tk.Get(r, "wrote_bytes") != len(after) {
+	if r.Str("action") != "replace_text" || r.Str("doc_id") != "rb-backup-ops" || tk.Get(r, "wrote_bytes") != len(after) {
 		t.Fatal(jsonx.Compact(r))
 	}
 	beforeHead, beforeBody := splitHead(t, before)
@@ -133,8 +133,8 @@ func TestReplaceTextRefusals(t *testing.T) {
 		"new_text is the same as old_text":                             textArgs(nil, "Overview", "Overview"),
 		"does not occur in 03 Runbooks/Backup Ops.md; copy it exactly": textArgs(nil, "Nowhere", "x"),
 		`no heading "Goal"`:                                            textArgs(new("Goal"), "Overview", "x"),
-		`only apply to mode "replace_text"`:                            {Mode: "replace_section", DocID: "rb-backup-ops", Heading: new("Troubleshooting"), Body: "x", OldText: "Check"},
-		"infra-local-pki is restricted":                                {Mode: "replace_text", DocID: "infra-local-pki", OldText: "a", NewText: new("b")},
+		`only apply to action "replace_text"`:                          {Action: "replace_section", DocID: "rb-backup-ops", Heading: new("Troubleshooting"), Body: "x", OldText: "Check"},
+		"infra-local-pki is restricted":                                {Action: "replace_text", DocID: "infra-local-pki", OldText: "a", NewText: new("b")},
 	} {
 		r := core.WriteDoc(v, a)
 		if r.Bool("ok") || !strings.Contains(r.Str("error"), want) || !r.Has("next_steps") {

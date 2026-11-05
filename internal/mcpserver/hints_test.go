@@ -57,7 +57,7 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		args map[string]any
 	}{
 		{"find", map[string]any{"query": "nginx proxy"}},
-		{"find", map[string]any{"query": "nginx proxy", "fields": []string{"tags", "last_reviewed", "obsidian_path"}}},
+		{"find", map[string]any{"query": "nginx proxy", "fields": []string{"tags", "last_reviewed", "relative_path"}}},
 		{"find", map[string]any{"query": "daily job", "by": "text", "fields": []string{"snippets", "snippet", "match_count"}}},
 		{"find", map[string]any{"query": "nginx", "fields": []string{"nope"}}},
 		{"read_doc", map[string]any{"doc_id": "rb-backup-ops"}},
@@ -68,9 +68,9 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		{"read_doc", map[string]any{"doc_id": "no-such-doc"}},
 		{"read_doc", map[string]any{"doc_id": "Shared Title"}},
 		{"set_frontmatter", map[string]any{"relative_path": "03 Runbooks/Missing.md"}},
-		{"write_doc", map[string]any{"body": "x", "mode": "append_section", "heading": "Nope", "doc_id": "rb-backup-ops"}},
-		{"write_doc", map[string]any{"mode": "replace_text", "old_text": "e", "new_text": "x", "doc_id": "rb-backup-ops"}},
-		{"write_doc", map[string]any{"mode": "replace_text", "old_text": " to keep things current", "new_text": "", "doc_id": "rb-backup-ops"}},
+		{"write_doc", map[string]any{"body": "x", "action": "append_section", "heading": "Nope", "doc_id": "rb-backup-ops"}},
+		{"write_doc", map[string]any{"action": "replace_text", "old_text": "e", "new_text": "x", "doc_id": "rb-backup-ops"}},
+		{"write_doc", map[string]any{"action": "replace_text", "old_text": " to keep things current", "new_text": "", "doc_id": "rb-backup-ops"}},
 		{"move_doc", map[string]any{"doc_id": "rb-backup-ops", "to": "02 Infrastructure/"}},
 		{"move_doc", map[string]any{"doc_id": "rb-backup-ops", "to": "00 Inbox/"}},
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "fields": []string{"line", "text", "closed", "resolution"}, "open_only": false}},

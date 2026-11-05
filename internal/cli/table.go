@@ -179,12 +179,12 @@ func init() {
 		{Name: "write-doc", Effect: "vault_write",
 			Summary: "Create a registered doc, replace, append to or delete one section of its body, or replace one passage of it, with the markdown body on stdin " +
 				"(no frontmatter; none for delete_section and replace_text). The MCP write_doc tool: create validates the new frontmatter with the rules validate checks; " +
-				"the edit modes keep the frontmatter except last_reviewed, which becomes today. Restricted docs are refused.",
+				"the edit actions keep the frontmatter except last_reviewed, which becomes today. Restricted docs are refused.",
 			Args: append(append([]Arg{
-				{Name: "--mode", Help: "create (default), replace_section, append_section, delete_section (no stdin) or replace_text (no stdin).", TakesValue: true, Default: "create"},
+				{Name: "--action", Help: "create (default), replace_section, append_section, delete_section (no stdin) or replace_text (no stdin).", TakesValue: true, Default: "create"},
 				{Name: "--relative-path", Help: "Vault-relative path: required to create, or the doc to edit instead of --doc-id.", TakesValue: true},
 				{Name: "--doc-id", Help: core.DocRefHelp("On create, the new doc's id; otherwise the doc to edit"), TakesValue: true},
-				{Name: "--heading", Help: "The section to edit (section modes), or to search (replace_text): a heading path or section slug as find and the read_doc outline give them, or a unique heading text; \"\" for the text before the first heading.", TakesValue: true},
+				{Name: "--heading", Help: "The section to edit (section actions), or to search (replace_text): a heading path or section slug as find and the read_doc outline give them, or a unique heading text; \"\" for the text before the first heading.", TakesValue: true},
 				{Name: "--old-text", Help: "replace_text: the exact text to replace; it must occur exactly once in the body, or in the --heading section. Text that starts with a dash goes as --old-text=value.", TakesValue: true},
 				{Name: "--new-text", Help: "replace_text: what --old-text becomes; \"\" removes it. Text that starts with a dash goes as --new-text=value.", TakesValue: true},
 			}, frontmatterFlags(createArgs)...), pretty(prettyHelp)),

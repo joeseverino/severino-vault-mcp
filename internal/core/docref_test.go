@@ -38,10 +38,10 @@ var docTools = map[string]func(v *core.Vault, ref string) *jsonx.Obj{
 		return core.ReadDoc(v, ref, core.ReadArgs{})
 	},
 	"write_doc": func(v *core.Vault, ref string) *jsonx.Obj {
-		return core.WriteDoc(v, core.WriteDocArgs{Mode: "append_section", DocID: ref, Heading: new(""), Body: "Appended."})
+		return core.WriteDoc(v, core.WriteDocArgs{Action: "append_section", DocID: ref, Heading: new(""), Body: "Appended."})
 	},
 	"write_doc relative_path": func(v *core.Vault, ref string) *jsonx.Obj {
-		return core.WriteDoc(v, core.WriteDocArgs{Mode: "append_section", RelativePath: ref, Heading: new(""), Body: "Appended."})
+		return core.WriteDoc(v, core.WriteDocArgs{Action: "append_section", RelativePath: ref, Heading: new(""), Body: "Appended."})
 	},
 	"set_frontmatter": func(v *core.Vault, ref string) *jsonx.Obj {
 		return core.SetFrontmatter(v, ref, write.With("status", "draft"))

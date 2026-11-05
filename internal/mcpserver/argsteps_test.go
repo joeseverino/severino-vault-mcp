@@ -35,10 +35,14 @@ func TestUnknownArgumentsNameTheArgumentMeant(t *testing.T) {
 		args c
 		step string
 	}{
-		{"write_doc", c{"mode": "append_section", "doc_id": "rb-backup-ops", "heading": "Goal", "content": "x"},
-			`write_doc(doc_id="rb-backup-ops", heading="Goal", mode="append_section", body="x"): "content" is "body"`},
+		{"write_doc", c{"action": "append_section", "doc_id": "rb-backup-ops", "heading": "Goal", "content": "x"},
+			`write_doc(action="append_section", doc_id="rb-backup-ops", heading="Goal", body="x"): "content" is "body"`},
 		{"write_doc", c{"operation": "replace_section", "doc_id": "rb-backup-ops", "heading": "Goal", "body": "x"},
-			`write_doc(body="x", doc_id="rb-backup-ops", heading="Goal", mode="replace_section"): "operation" is "mode"`},
+			`write_doc(body="x", doc_id="rb-backup-ops", heading="Goal", action="replace_section"): "operation" is "action"`},
+		{"write_doc", c{"mode": "replace_section", "doc_id": "rb-backup-ops", "heading": "Goal", "body": "x"},
+			`write_doc(body="x", doc_id="rb-backup-ops", heading="Goal", action="replace_section"): "mode" is "action"`},
+		{"log_entries", c{"doc": "rb-backup-ops", "action": "list"}, `log_entries(action="list", doc_id="rb-backup-ops"): "doc" is "doc_id"`},
+		{"queue", c{"operation": "list", "max": 5}, `queue(limit=5, action="list"): "max" is "limit", "operation" is "action"`},
 		{"read_doc", c{"slug": "rb-backup-ops"}, `read_doc(doc_id="rb-backup-ops"): "slug" is "doc_id"`},
 		{"read_doc", c{"doc_id": "rb-backup-ops", "slug": "goal"}, `read_doc(doc_id="rb-backup-ops", sections=["goal"]): "slug" is "sections"`},
 		{"read_doc", c{"doc_id": "Backup Ops", "by": "title"}, `read_doc(doc_id="Backup Ops"): "by" is not needed: doc_id takes a doc_id, title or vault path`},
@@ -157,9 +161,9 @@ func TestARefusedCreateNamesEveryProblemAndOneCallThatFixesThem(t *testing.T) {
 		// A path outside the indexed folders, a field another vault declares.
 		{c{"body": "## Steps\n", "relative_path": "Elsewhere/Rotate Example Token.md", "title": "Rotate Example Token", "doc_type": "runbook", "course": "CS1"},
 			[]string{`unknown arguments "course" for vault "labs"`, "relative_path must be a .md file under the indexed dirs", "creating a doc needs doc_id, system"}},
-		// No body, and a heading only a section mode takes.
+		// No body, and a heading only a section action takes.
 		{c{"relative_path": "03 Runbooks/Rotate Example Token.md", "doc_id": "rb-rotate-example-token", "title": "Rotate Example Token",
-			"doc_type": "runbook", "system": "homelab", "heading": "Steps"}, []string{"creating a doc needs body", "heading only applies to the section modes"}},
+			"doc_type": "runbook", "system": "homelab", "heading": "Steps"}, []string{"creating a doc needs body", "heading only applies to the section actions"}},
 	} {
 		s, _ := bothVaults(t)
 		r, isErr := call(t, s, "write_doc", tc.args)

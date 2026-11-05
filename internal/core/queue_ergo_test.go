@@ -84,7 +84,7 @@ func TestABodyThatIsTheDetailIsRefusedWithTheWriteDocStep(t *testing.T) {
 	r := core.Queue(v, core.QueueArgs{Action: "add", Project: "ex", Kind: "next", Text: new("Fix the lock race in internal/fsx"), Body: new(detail)})
 	refusedWith(t, r, "body takes the doc_id of a doc holding the item's detail, not the detail itself")
 	step := tk.Get(r, "next_steps.0").(string)
-	want := `write_doc(mode="create", relative_path="01 Projects/Example Tracker/fix-the-lock-race-in-internal-fsx.md", body=` + strconv.Quote(detail) +
+	want := `write_doc(action="create", relative_path="01 Projects/Example Tracker/fix-the-lock-race-in-internal-fsx.md", body=` + strconv.Quote(detail) +
 		`) to hold the detail, then queue(action="add", kind="next", text="Fix the lock race in internal/fsx", project="Example Tracker", body="<its doc_id>")`
 	if step != want {
 		t.Fatalf("step:\n%s\nwant:\n%s", step, want)

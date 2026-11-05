@@ -89,7 +89,7 @@ last_reviewed: 2026-01-01
 func TestFindRoutesToTheNamedVault(t *testing.T) {
 	v := newTwoVaults(t)
 	labs := find(v.labs, "proxy host")
-	if labs.Str("mode") != "relevance" || tk.Get(labs, "match_count") != 1 {
+	if labs.Str("by") != "relevance" || tk.Get(labs, "match_count") != 1 {
 		t.Fatalf("labs find: %v", jsonx.Compact(labs))
 	}
 	if got := tk.IDs(tk.Hits(labs, "hits")); !slices.Equal(got, []string{"rb-add-proxy-host"}) {
@@ -799,7 +799,7 @@ func TestFindServesReferenceAndReadOnlyFoldersAndValidateSkipsReadOnly(t *testin
 func TestFindTextFallsBackToRelevanceOnZeroHits(t *testing.T) {
 	v := tk.Vault(tk.FakeVault(t))
 	r := findBy(v, "network-operations zzzunmatched", "text")
-	if tk.Get(r, "mode") != "text" || tk.Get(r, "fallback") != "relevance" ||
+	if tk.Get(r, "by") != "text" || tk.Get(r, "fallback") != "relevance" ||
 		!slices.Contains(tk.IDs(tk.Hits(r, "hits")), "rb-add-nginx-proxy-host") {
 		t.Fatal(jsonx.Compact(r))
 	}

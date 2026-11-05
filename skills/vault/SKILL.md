@@ -47,6 +47,11 @@ adds. Every shared tool takes `vault` (default labs).
    A masked `find` hit always keeps `doc_id`, `title` and any `advisory`.
    A `find` result stays within 12,000 characters: past that, snippets and
    then the lowest hits are cut, and `truncated` says so.
+6. Every tool names a shared idea by one word, in its arguments and its
+   results: `action` is what a call does (`write_doc`, `log_entries`,
+   `queue`), `doc_id` names a doc, `relative_path` is a note's path from the
+   vault root, and `limit`, `contains`, `fields`, `dry_run` and
+   `include_restricted` mean the same wherever they appear.
 
 ## Sensitivity
 
@@ -89,7 +94,7 @@ each candidate's doc_id in `next_steps`; retry with the one you mean.
   `unset` takes field names to remove from the block (a required field is
   refused).
 - `write_doc` creates a registered doc, or replaces, appends to or deletes one section
-  of its body, as `mode` says (`create`, the default, at `relative_path`;
+  of its body, as `action` says (`create`, the default, at `relative_path`;
   `replace_section`, `append_section`, `delete_section`, `replace_text`,
   naming the doc by `doc_id` or `relative_path`). `heading` takes a `heading_path` or section slug from
   `read_doc`'s outline, or a unique heading text; `""` is the text before the

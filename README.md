@@ -29,7 +29,7 @@ here, output is compact JSON without `--pretty`):
 ```json
 {
   "ok": true,
-  "mode": "relevance",
+  "by": "relevance",
   "hits": [
     {
       "doc_id": "rb-generate-internal-cert",

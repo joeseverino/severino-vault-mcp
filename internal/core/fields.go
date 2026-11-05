@@ -141,10 +141,14 @@ func checkPath(i int, path string, shape []Field) (msg, meant string) {
 }
 
 // meantFields are the fields of level an unknown name most plausibly
-// meant: those within two edits of it, or whose name holds it as a word
-// (path in obsidian_path); at the top level, failing those, a field inside a
-// list named exactly so (kind in snippets.kind).
+// meant: the concept a synonym names (relative_path for obsidian_path), else
+// those within two edits of it, or whose name holds it as a word (path in
+// relative_path); at the top level, failing those, a field inside a list
+// named exactly so (kind in snippets.kind).
 func meantFields(name string, level []Field, top bool) []string {
+	if c := ConceptOf(name); slices.ContainsFunc(level, func(f Field) bool { return f.Name == c }) {
+		return []string{c}
+	}
 	var fits []string
 	for _, f := range level {
 		if pystr.EditDistance(name, f.Name) <= 2 && len(name) >= 4 ||

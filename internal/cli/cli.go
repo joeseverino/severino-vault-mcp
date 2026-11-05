@@ -496,14 +496,14 @@ func runUpdateFrontmatter(c *Ctx, p Parsed) int {
 
 func runWriteDoc(c *Ctx, p Parsed) int {
 	var content []byte
-	if m := p.Str("mode"); m != "delete_section" && m != "replace_text" {
+	if m := p.Str("action"); m != "delete_section" && m != "replace_text" {
 		var err error
 		if content, err = io.ReadAll(c.Stdin); err != nil {
 			return c.emit(jsonx.Fail("could not read stdin: "+err.Error()), p.Bool("pretty"))
 		}
 	}
 	return c.emit(core.WriteDoc(vaults.Labs(c.Env), core.WriteDocArgs{
-		Mode: p.Str("mode"), RelativePath: p.Str("relative_path"), DocID: p.Str("doc_id"), Heading: optStr(p, "heading"),
+		Action: p.Str("action"), RelativePath: p.Str("relative_path"), DocID: p.Str("doc_id"), Heading: optStr(p, "heading"),
 		Body: pystr.Decode(content), OldText: p.Str("old_text"), NewText: optStr(p, "new_text"), New: changesFrom(p, createArgs),
 	}), p.Bool("pretty"))
 }

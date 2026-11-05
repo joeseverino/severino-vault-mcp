@@ -33,7 +33,7 @@ func everyTool(v *core.Vault) map[string]*jsonx.Obj {
 		"find text":       findBy(v, "runbook", "text"),
 		"read_doc":        core.ReadDoc(v, "rb-add-nginx-proxy-host", core.ReadArgs{}),
 		"set_frontmatter": core.SetFrontmatter(v, "03 Runbooks/Add Nginx Proxy Host.md", write.With("status", "draft")),
-		"write_doc":       core.WriteDoc(v, core.WriteDocArgs{Mode: "create", RelativePath: "03 Runbooks/New.md", DocID: "rb-new"}),
+		"write_doc":       core.WriteDoc(v, core.WriteDocArgs{Action: "create", RelativePath: "03 Runbooks/New.md", DocID: "rb-new"}),
 		"move_doc":        core.MoveDoc(v, core.MoveArgs{DocID: "rb-add-nginx-proxy-host", To: "04 Reference"}),
 		"move_folder":     core.MoveFolder(v, core.FolderArgs{From: "01 Projects/example-wiki", To: "01 Projects/other"}),
 		"log_entries":     core.LogEntries(v, "infra-example-log", core.LogArgs{Action: "list"}),

@@ -226,7 +226,7 @@ var HitFields = append(append(typed("score", tInt), metaFields...), append(typed
 
 // metaFields are a doc's frontmatter as hits and read_doc carry it.
 var metaFields = typed("doc_id", tStr, "title", tStr, "doc_type", tStr, "system", tStr, "environment", tStr,
-	"status", tStr, "sensitivity", tStr, "obsidian_path", tStr, "tags", tList, "last_reviewed", tOptStr)
+	"status", tStr, "sensitivity", tStr, "relative_path", tStr, "tags", tList, "last_reviewed", tOptStr)
 
 // leanHit is a hit by default: enough to pick one and read its section.
 // heading is the last part of heading_path; section stays because
@@ -236,7 +236,7 @@ var metaFields = typed("doc_id", tStr, "title", tStr, "doc_type", tStr, "system"
 var leanHit = mustMask(HitFields, "doc_id", "title", "heading_path", "section", "section_summary", "score", "missing_words")
 
 // findEnvelope is what a masked find keeps around its hits.
-var findEnvelope = []string{"ok", "error", "mode", "filters", "fallback", "match_count", "words", "ranking", "exact_match", "recommended", "hits", "truncated", "next_steps"}
+var findEnvelope = []string{"ok", "error", "by", "filters", "fallback", "match_count", "words", "ranking", "exact_match", "recommended", "hits", "truncated", "next_steps"}
 
 // Keep is the doc filter System and Project describe; nil when neither is set.
 func (a FindArgs) Keep() query.Keep {
@@ -325,7 +325,7 @@ func Find(v *Vault, q string, a FindArgs) *jsonx.Obj {
 		return failNext(fmt.Sprintf("unknown mode %q; one of %s", a.By, strings.Join(FindModes, ", ")),
 			Call("find", "query", q, "by", FindModes[0]))
 	}
-	out := jsonx.New("vault", v.Name, "mode", a.By)
+	out := jsonx.New("vault", v.Name, "by", a.By)
 	if f := a.filters(); len(f.Keys()) > 0 {
 		out.Set("filters", f)
 	}
@@ -850,16 +850,16 @@ func TouchReviewed(v *Vault, ref string) *jsonx.Obj {
 	return write.TouchReviewed(v.Loader, ref, v.Profile)
 }
 
-// WriteDocModes are write_doc's modes; the first is the default.
-var WriteDocModes = []string{"create", "replace_section", "append_section", "delete_section", "replace_text"}
+// WriteDocActions are write_doc's actions; the first is the default.
+var WriteDocActions = []string{"create", "replace_section", "append_section", "delete_section", "replace_text"}
 
 // WriteDocArgs are write_doc's arguments. DocID is the new doc's id on
-// create and names the doc a section mode edits; New carries the rest of the
+// create and names the doc a section action edits; New carries the rest of the
 // frontmatter a create writes. Heading nil is not given; "" is the preamble,
 // the text before the first heading. OldText and NewText are replace_text's;
 // NewText nil is not given, "" removes OldText.
 type WriteDocArgs struct {
-	Mode              string
+	Action            string
 	RelativePath      string
 	DocID             string
 	Heading           *string
@@ -891,10 +891,10 @@ func CreateRefusal(v *Vault, a WriteDocArgs) *jsonx.Obj {
 func (v *Vault) createRefusal(a WriteDocArgs, always bool) *jsonx.Obj {
 	var errs []string
 	if a.OldText != "" || a.NewText != nil {
-		errs = append(errs, `old_text and new_text only apply to mode "replace_text"`)
+		errs = append(errs, `old_text and new_text only apply to action "replace_text"`)
 	}
 	if a.Heading != nil {
-		errs = append(errs, `heading only applies to the section modes; mode "replace_section" edits an existing doc`)
+		errs = append(errs, `heading only applies to the section actions; action "replace_section" edits an existing doc`)
 	}
 	if !always && len(errs) == 0 && a.RelativePath != "" && !a.NoBody {
 		return nil
@@ -925,7 +925,7 @@ func WriteDoc(v *Vault, a WriteDocArgs) *jsonx.Obj {
 	if a.Heading != nil {
 		heading = *a.Heading
 	}
-	switch a.Mode {
+	switch a.Action {
 	case "create":
 		if f := v.createRefusal(a, false); f != nil {
 			return f
@@ -935,57 +935,57 @@ func WriteDoc(v *Vault, a WriteDocArgs) *jsonx.Obj {
 		return guide(r, func(msg string) []string { return v.createFix(a, msg) })
 	case "replace_section", "append_section", "delete_section", "replace_text":
 	default:
-		return failNext(fmt.Sprintf("unknown mode %q; one of %s", a.Mode, strings.Join(WriteDocModes, ", ")),
-			Call("write_doc", "mode", WriteDocModes[0])+" or another listed mode")
+		return failNext(fmt.Sprintf("unknown action %q; one of %s", a.Action, strings.Join(WriteDocActions, ", ")),
+			Call("write_doc", "action", WriteDocActions[0])+" or another listed action")
 	}
 	target := a.DocID
 	if target == "" {
 		target = a.RelativePath
 	}
 	if !a.New.Empty() {
-		return failNext(`frontmatter fields only apply to mode "create"; change them with set_frontmatter`,
+		return failNext(`frontmatter fields only apply to action "create"; change them with set_frontmatter`,
 			Call("set_frontmatter", "relative_path", pathOf(v, a.DocID, a.RelativePath))+" with the frontmatter fields",
-			Call("write_doc", "mode", a.Mode, "doc_id", target)+" with only heading and body")
+			Call("write_doc", "action", a.Action, "doc_id", target)+" with only heading and body")
 	}
-	if a.Mode != "replace_text" && (a.OldText != "" || a.NewText != nil) {
-		return failNext(`old_text and new_text only apply to mode "replace_text"`,
-			Call("write_doc", "mode", "replace_text", "doc_id", target, "old_text", a.OldText, "new_text", "...")+" to replace one passage",
-			Call("write_doc", "mode", a.Mode, "doc_id", target)+" with only heading and body")
+	if a.Action != "replace_text" && (a.OldText != "" || a.NewText != nil) {
+		return failNext(`old_text and new_text only apply to action "replace_text"`,
+			Call("write_doc", "action", "replace_text", "doc_id", target, "old_text", a.OldText, "new_text", "...")+" to replace one passage",
+			Call("write_doc", "action", a.Action, "doc_id", target)+" with only heading and body")
 	}
-	if a.Mode == "replace_text" {
+	if a.Action == "replace_text" {
 		if f := textArgs(a, target); f != nil {
 			return f
 		}
 	} else if a.Heading == nil {
-		return failNext(fmt.Sprintf("mode %q requires heading (\"\" for the text before the first heading)", a.Mode),
+		return failNext(fmt.Sprintf("action %q requires heading (\"\" for the text before the first heading)", a.Action),
 			Call("read_doc", "doc_id", target, "fields", []string{"outline"})+" to list its headings")
 	}
-	if a.Mode == "delete_section" && a.Body != "" {
-		return failNext(`mode "delete_section" takes no body`,
-			Call("write_doc", "mode", "delete_section", "doc_id", target, "heading", heading)+" without body")
+	if a.Action == "delete_section" && a.Body != "" {
+		return failNext(`action "delete_section" takes no body`,
+			Call("write_doc", "action", "delete_section", "doc_id", target, "heading", heading)+" without body")
 	}
 	d, err, steps := registeredDoc(v, a.DocID, a.RelativePath, func(args ...any) string {
-		return Call("write_doc", append([]any{"mode", a.Mode}, args...)...)
+		return Call("write_doc", append([]any{"action", a.Action}, args...)...)
 	})
 	if d == nil && a.DocID == "" && steps == nil {
-		msg := "no registered doc at " + a.RelativePath + `; create it with mode "create", or register it with set_frontmatter`
+		msg := "no registered doc at " + a.RelativePath + `; create it with action "create", or register it with set_frontmatter`
 		if v.outsideWritable(a.RelativePath) {
 			return failNext(msg, v.writable(a.RelativePath))
 		}
-		return failNext(msg, Call("write_doc", "mode", "create", "relative_path", a.RelativePath)+" to create it",
+		return failNext(msg, Call("write_doc", "action", "create", "relative_path", a.RelativePath)+" to create it",
 			Call("set_frontmatter", "relative_path", a.RelativePath)+" with doc_id, title, doc_type and system to register an existing file")
 	}
 	if err != "" {
 		return failNext(err, steps...)
 	}
 	if d.Sensitivity == gate.Restricted {
-		retryArgs := []any{"mode", a.Mode, "doc_id", d.DocID}
+		retryArgs := []any{"action", a.Action, "doc_id", d.DocID}
 		if a.Heading != nil {
 			retryArgs = append(retryArgs, "heading", heading)
 		}
 		retry := Call("write_doc", append(retryArgs, "include_restricted", true)...)
 		same := " with the same body"
-		if a.Mode == "replace_text" {
+		if a.Action == "replace_text" {
 			same = " with the same old_text and new_text"
 		}
 		if !a.IncludeRestricted {
@@ -999,48 +999,48 @@ func WriteDoc(v *Vault, a WriteDocArgs) *jsonx.Obj {
 		}
 	}
 	var out *jsonx.Obj
-	if a.Mode == "replace_text" {
+	if a.Action == "replace_text" {
 		return replaceTextSteps(v, d, a, write.ReplaceText(v.Loader, d.RelativePath, a.Heading, a.OldText, *a.NewText, v.Profile))
 	}
-	if a.Mode == "delete_section" {
+	if a.Action == "delete_section" {
 		out = write.DeleteSection(v.Loader, d.RelativePath, heading, v.Profile)
 	} else {
-		out = write.EditSection(v.Loader, d.RelativePath, heading, a.Body, a.Mode == "append_section", v.Profile)
+		out = write.EditSection(v.Loader, d.RelativePath, heading, a.Body, a.Action == "append_section", v.Profile)
 	}
 	if c, ok := out.Get("candidates"); ok {
 		names := vault.CoerceList(c)
 		steps := make([]string, len(names))
 		for i, n := range names {
-			steps[i] = Call("write_doc", "mode", a.Mode, "doc_id", d.DocID, "heading", n) + " with the same body"
+			steps[i] = Call("write_doc", "action", a.Action, "doc_id", d.DocID, "heading", n) + " with the same body"
 		}
 		return steer(out, steps...)
 	}
 	if s, ok := out.Get("subsections"); ok {
 		steps := []string{Call("read_doc", "doc_id", d.DocID, "sections", []string{heading}) +
-			" for the whole block, then " + Call("write_doc", "mode", a.Mode, "doc_id", d.DocID, "heading", heading) + " with a body that keeps each subsection heading"}
+			" for the whole block, then " + Call("write_doc", "action", a.Action, "doc_id", d.DocID, "heading", heading) + " with a body that keeps each subsection heading"}
 		for _, n := range vault.CoerceList(s) {
-			steps = append(steps, Call("write_doc", "mode", a.Mode, "doc_id", d.DocID, "heading", n)+" to replace only that subsection")
+			steps = append(steps, Call("write_doc", "action", a.Action, "doc_id", d.DocID, "heading", n)+" to replace only that subsection")
 		}
 		return steer(out, steps...)
 	}
-	return guide(out, v.sectionSteps(d, a.Mode))
+	return guide(out, v.sectionSteps(d, a.Action))
 }
 
 // textArgs checks replace_text's arguments before the doc is looked up.
 func textArgs(a WriteDocArgs, target string) *jsonx.Obj {
 	retry := func(args ...any) string {
-		return Call("write_doc", append([]any{"mode", "replace_text", "doc_id", target}, args...)...)
+		return Call("write_doc", append([]any{"action", "replace_text", "doc_id", target}, args...)...)
 	}
 	switch {
 	case a.Body != "":
-		return failNext(`mode "replace_text" takes old_text and new_text, not body`,
+		return failNext(`action "replace_text" takes old_text and new_text, not body`,
 			retry("old_text", "...", "new_text", "...")+" without body",
-			Call("write_doc", "mode", "replace_section", "doc_id", target, "heading", "...")+" to replace a whole section with body")
+			Call("write_doc", "action", "replace_section", "doc_id", target, "heading", "...")+" to replace a whole section with body")
 	case a.OldText == "":
-		return failNext(`mode "replace_text" requires old_text: the exact text to replace, copied from read_doc`,
+		return failNext(`action "replace_text" requires old_text: the exact text to replace, copied from read_doc`,
 			Call("read_doc", "doc_id", target)+" to copy the passage")
 	case a.NewText == nil:
-		return failNext(`mode "replace_text" requires new_text ("" removes old_text)`,
+		return failNext(`action "replace_text" requires new_text ("" removes old_text)`,
 			retry("old_text", a.OldText, "new_text", "..."))
 	case *a.NewText == a.OldText:
 		return failNext("new_text is the same as old_text; nothing to change",
@@ -1054,7 +1054,7 @@ func textArgs(a WriteDocArgs, target string) *jsonx.Obj {
 // the doc's text for one that does not occur.
 func replaceTextSteps(v *Vault, d *vault.Doc, a WriteDocArgs, out *jsonx.Obj) *jsonx.Obj {
 	retry := func(args ...any) string {
-		return Call("write_doc", append([]any{"mode", "replace_text", "doc_id", d.DocID}, args...)...)
+		return Call("write_doc", append([]any{"action", "replace_text", "doc_id", d.DocID}, args...)...)
 	}
 	if c, ok := out.Get("candidates"); ok {
 		var steps []string
@@ -1064,7 +1064,7 @@ func replaceTextSteps(v *Vault, d *vault.Doc, a WriteDocArgs, out *jsonx.Obj) *j
 		return steer(out, steps...)
 	}
 	if !out.Failed() || !out.Has("count") {
-		return guide(out, v.sectionSteps(d, a.Mode))
+		return guide(out, v.sectionSteps(d, a.Action))
 	}
 	read := Call("read_doc", "doc_id", d.DocID)
 	if a.Heading != nil {

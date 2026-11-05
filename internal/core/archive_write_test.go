@@ -25,8 +25,8 @@ func TestAnArchivedDocTakesWritesThatKeepItArchived(t *testing.T) {
 	tk.Doc(t, filepath.Join(root, archivedRel), archivedFront("archived"), "# Archived Runbook\n\n## Notes\n\nold\n")
 
 	mustOK(t, core.SetFrontmatter(v, archivedRel, write.With("title", "Archived Widget Runbook")))
-	mustOK(t, core.WriteDoc(v, core.WriteDocArgs{Mode: "append_section", RelativePath: archivedRel, Heading: new("Notes"), Body: "why it retired"}))
-	mustOK(t, core.WriteDoc(v, core.WriteDocArgs{Mode: "replace_section", DocID: "rb-archived-runbook", Heading: new("Notes"), Body: "replaced"}))
+	mustOK(t, core.WriteDoc(v, core.WriteDocArgs{Action: "append_section", RelativePath: archivedRel, Heading: new("Notes"), Body: "why it retired"}))
+	mustOK(t, core.WriteDoc(v, core.WriteDocArgs{Action: "replace_section", DocID: "rb-archived-runbook", Heading: new("Notes"), Body: "replaced"}))
 
 	r := core.SetFrontmatter(v, archivedRel, write.With("status", "active"))
 	if r.Bool("ok") || !strings.Contains(r.Str("error"), "status: archived") {
@@ -47,7 +47,7 @@ func TestAnUnarchivedDocInTheArchiveTakesOnlyTheCallThatArchivesIt(t *testing.T)
 	if r := core.SetFrontmatter(v, archivedRel, write.With("title", "Still Active")); r.Bool("ok") || !strings.Contains(r.Str("error"), "status: archived") {
 		t.Fatal(jsonx.Compact(r))
 	}
-	if r := core.WriteDoc(v, core.WriteDocArgs{Mode: "append_section", RelativePath: archivedRel, Heading: new("Notes"), Body: "x"}); r.Bool("ok") {
+	if r := core.WriteDoc(v, core.WriteDocArgs{Action: "append_section", RelativePath: archivedRel, Heading: new("Notes"), Body: "x"}); r.Bool("ok") {
 		t.Fatal(jsonx.Compact(r))
 	}
 	mustOK(t, core.SetFrontmatter(v, archivedRel, write.With("status", "archived", "title", "Retired Runbook")))
@@ -85,7 +85,7 @@ func TestANewDocCannotTakeAnArchivedDocsID(t *testing.T) {
 	v := tk.Vault(root)
 	tk.Doc(t, filepath.Join(root, archivedRel), archivedFront("archived"), "# Archived Runbook\n")
 
-	r := core.WriteDoc(v, core.WriteDocArgs{Mode: "create", RelativePath: "03 Runbooks/Archived Runbook.md", Body: "## Steps\n\n1. Run `x`.\n",
+	r := core.WriteDoc(v, core.WriteDocArgs{Action: "create", RelativePath: "03 Runbooks/Archived Runbook.md", Body: "## Steps\n\n1. Run `x`.\n",
 		DocID: "rb-archived-runbook", New: write.With("title", "Archived Runbook Again", "doc_type", "runbook", "system", "homelab")})
 	if r.Bool("ok") || !strings.Contains(r.Str("error"), `doc_id "rb-archived-runbook" already exists at `+archivedRel) {
 		t.Fatal(jsonx.Compact(r))

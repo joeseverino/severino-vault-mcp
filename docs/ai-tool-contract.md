@@ -23,7 +23,7 @@ when a vault doc exists. Every shared tool takes `vault` (`labs` by default,
 | Body search | `find(by="text")` | Docs holding any of the words, ranked by relevance; `missing_words` on a partial hit, `ranking` says how. Snippets are for discovery; read the doc before final instructions. |
 | A doc named by its doc_id, title or alias | `find(query=<the name>)` | That doc ranks first in either mode, with `exact_match` and a `read_doc` step. |
 | New doc, or a section edit | `write_doc` | Body plus frontmatter in one validated call; never edit the file directly. |
-| A sentence or bullet in a doc | `write_doc(mode="replace_text", old_text=..., new_text=...)` | `old_text` must occur once; `heading` narrows where it is looked for. |
+| A sentence or bullet in a doc | `write_doc(action="replace_text", old_text=..., new_text=...)` | `old_text` must occur once; `heading` narrows where it is looked for. |
 | Missing or stale metadata | `set_frontmatter` | Report changed fields and the next sync step. |
 | Move or rename a doc | `move_doc(doc_id, to)` | Path links follow; read `links` and `skipped_restricted`. Never move a vault file with the shell. |
 | Move or rename a folder or project; retire one | `move_folder(from, to)` (`to` in `99 Archive/` with `archive=true` to retire) | Path links and `related_projects` follow; read `links`, `skipped_restricted` and `failed`. |
@@ -57,6 +57,16 @@ value outside its enum, a missing required one) fails the same way, its step
 the corrected call: a filter given as `by` becomes that argument, a refused
 `fields` name becomes the field it most plausibly meant. Take a
 next step before guessing.
+
+Every tool and CLI command names a shared idea by one word, declared in
+`core.Concepts` with the synonyms agents reach for in its place: `action`
+(what a call does), `doc_id` (a doc reference), `relative_path` (a note's
+path from the vault root), `limit`, `contains`, `fields`, `dry_run` and
+`include_restricted`. No argument or result key is one of those synonyms
+(`archtest.TestOneNamePerConcept`), and an unknown argument or `fields`
+name that is one is answered with the concept's name: `write_doc(mode=...)`
+and `write_doc(operation=...)` come back as `write_doc(action=...)`,
+`log_entries(doc=...)` as `log_entries(doc_id=...)`.
 
 A vault this process cannot read (its path is missing, not a directory, or
 denied, or an indexed folder under it is denied) fails every tool that loads
@@ -597,8 +607,8 @@ is, with no tools and nothing else.
 
 ## Section edits
 
-`write_doc` modes `replace_section`, `append_section` and `delete_section` (CLI
-`write-doc --mode`) edit one section of a registered doc, and a section is what
+`write_doc` actions `replace_section`, `append_section` and `delete_section` (CLI
+`write-doc --action`) edit one section of a registered doc, and a section is what
 `read_doc` returns for it: `heading` takes a section slug, a `heading_path`
 as `find` and the outline give it (`Parent > Child`), or a heading's text,
 resolved as `read_doc` resolves those forms. An outline position or a slug
@@ -631,13 +641,13 @@ the body without it).
 
 ## Text edits
 
-`write_doc` mode `replace_text` (CLI `write-doc --mode replace_text
+`write_doc` action `replace_text` (CLI `write-doc --action replace_text
 --old-text ... --new-text ...`, no stdin) changes one passage of a
 registered doc's body: a sentence, a bullet, a line.
 
 - `old_text` is matched byte for byte, whitespace and line breaks included,
   and must occur exactly once; overlapping matches count separately. With
-  `heading` (resolved as the section modes resolve it, `""` for the text
+  `heading` (resolved as the section actions resolve it, `""` for the text
   before the first heading) only that block, heading line included, is
   searched.
 - `new_text` replaces it; `""` removes it. Include the trailing line break
@@ -645,11 +655,11 @@ registered doc's body: a sentence, a bullet, a line.
   refused.
 - Refused with `count` and `next_steps`: no match (the error says whether
   the text occurs elsewhere in the body, or only in the frontmatter, which
-  this mode never searches or edits; `set_frontmatter` changes that), and
+  this action never searches or edits; `set_frontmatter` changes that), and
   several matches (`sections` lists the heading paths they fall under when
   those differ, with a step per heading).
 - Same lock, `last_reviewed` rule and result shape as `replace_section`,
-  with `mode: "replace_text"` and `heading` when given.
+  with `action: "replace_text"` and `heading` when given.
 
 ## Moving a doc
 
@@ -712,7 +722,7 @@ reserves nothing; the actual move validates again.
 When a move succeeds but follow-on writes fail, `ok` stays true: the file or
 folder has moved. `failed` names each failed write and `repairs` holds ordinary
 MCP tool calls, each `{"tool": "...", "arguments": {...}}`. Run them in order:
-`set_frontmatter` repairs precede `write_doc(mode="replace_text")` link repairs.
+`set_frontmatter` repairs precede `write_doc(action="replace_text")` link repairs.
 A link repair carries the exact old passage and replacement; it refuses a
 changed, ambiguous or already-applied passage. The normal schema, lock and
 restricted-unlock rules still apply; body repairs update `last_reviewed`.

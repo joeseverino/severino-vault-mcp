@@ -129,7 +129,7 @@ func (v *Vault) writable(rel string) string {
 	if len(dirs) == 0 {
 		return Call("find", "query", strings.TrimSuffix(filepath.Base(rel), ".md")) + " to find where docs like this live"
 	}
-	return Call("write_doc", "mode", "create", "relative_path", path.Join(filepath.ToSlash(dirs[0]), filepath.Base(rel))) +
+	return Call("write_doc", "action", "create", "relative_path", path.Join(filepath.ToSlash(dirs[0]), filepath.Base(rel))) +
 		" in one of the indexed folders: " + strings.Join(dirs, ", ")
 }
 
@@ -211,7 +211,7 @@ func (v *Vault) setSteps(rel, docID string) func(string) []string {
 		case v.outsideWritable(rel):
 			return []string{v.writable(rel)}
 		case !v.exists(rel):
-			return []string{Call("write_doc", "mode", "create", "relative_path", rel) +
+			return []string{Call("write_doc", "action", "create", "relative_path", rel) +
 				" with body, doc_id, title, doc_type and system to create the doc"}
 		case strings.HasPrefix(msg, "doc_id ") && strings.Contains(msg, "already exists at"):
 			return []string{Call("read_doc", "doc_id", docID) + " to see the doc holding that id, then pick another doc_id"}
@@ -230,7 +230,7 @@ func (v *Vault) setSteps(rel, docID string) func(string) []string {
 
 // createSteps recovers a refused create of c at rel.
 func (v *Vault) createSteps(rel string, c write.Changes) func(string) []string {
-	a := WriteDocArgs{Mode: "create", RelativePath: rel, DocID: c.Str("doc_id"), New: c}
+	a := WriteDocArgs{Action: "create", RelativePath: rel, DocID: c.Str("doc_id"), New: c}
 	return func(msg string) []string { return v.createFix(a, msg) }
 }
 
@@ -244,7 +244,7 @@ func (v *Vault) createFix(a WriteDocArgs, msg string) []string {
 	c := a.New.Set("doc_id", a.DocID)
 	switch {
 	case contended(msg):
-		return []string{Call("write_doc", "mode", "create", "relative_path", a.RelativePath) + " again with the same body and fields" + contendedWhy}
+		return []string{Call("write_doc", "action", "create", "relative_path", a.RelativePath) + " again with the same body and fields" + contendedWhy}
 	case a.RelativePath != "" && !v.outsideWritable(a.RelativePath) && v.exists(a.RelativePath):
 		ref := a.RelativePath
 		if d, _, _ := resolveDoc(v.Loader.Index(false), ref); d != nil {
@@ -252,7 +252,7 @@ func (v *Vault) createFix(a WriteDocArgs, msg string) []string {
 		}
 		return []string{
 			Call("read_doc", "doc_id", ref, "fields", []string{"outline"}) + " to see its sections",
-			Call("write_doc", "mode", "replace_section", "relative_path", a.RelativePath) + " with heading and body to edit one",
+			Call("write_doc", "action", "replace_section", "relative_path", a.RelativePath) + " with heading and body to edit one",
 		}
 	}
 	p, task := v.Profile, c.Str("doc_type") == "task"
@@ -267,7 +267,7 @@ func (v *Vault) createFix(a WriteDocArgs, msg string) []string {
 		}
 		return false
 	}
-	args := []any{"mode", "create", "relative_path", v.createPath(a.RelativePath, c, msg)}
+	args := []any{"action", "create", "relative_path", v.createPath(a.RelativePath, c, msg)}
 	id := a.DocID
 	if id == "" || refused("doc_id", id) {
 		if id = v.suggestID(c); id == a.DocID {
@@ -372,19 +372,19 @@ func (v *Vault) sectionSteps(d *vault.Doc, mode string) func(string) []string {
 	return func(msg string) []string {
 		switch {
 		case contended(msg) && mode == "replace_text":
-			return []string{Call("write_doc", "mode", mode, "doc_id", d.DocID) + " again with the same heading, old_text and new_text" + contendedWhy}
+			return []string{Call("write_doc", "action", mode, "doc_id", d.DocID) + " again with the same heading, old_text and new_text" + contendedWhy}
 		case contended(msg):
-			return []string{Call("write_doc", "mode", mode, "doc_id", d.DocID) + " again with the same heading and body" + contendedWhy}
+			return []string{Call("write_doc", "action", mode, "doc_id", d.DocID) + " again with the same heading and body" + contendedWhy}
 		case v.outsideWritable(d.RelativePath):
 			return []string{Call("read_doc", "doc_id", d.DocID) + " to read it; docs in read-only folders are not edited here"}
 		case strings.Contains(msg, "set_frontmatter"):
 			return []string{Call("set_frontmatter", "relative_path", d.RelativePath) + " with the fields the error names, then retry"}
 		case strings.Contains(msg, "nothing to append"):
-			return []string{Call("write_doc", "mode", mode, "doc_id", d.DocID) + " with a non-empty body"}
+			return []string{Call("write_doc", "action", mode, "doc_id", d.DocID) + " with a non-empty body"}
 		}
 		return []string{
 			Call("read_doc", "doc_id", d.DocID, "fields", []string{"outline"}) + " to see its sections",
-			Call("write_doc", "mode", mode, "doc_id", d.DocID) + " with heading set to a heading_path or section slug from it",
+			Call("write_doc", "action", mode, "doc_id", d.DocID) + " with heading set to a heading_path or section slug from it",
 		}
 	}
 }

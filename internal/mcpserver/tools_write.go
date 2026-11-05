@@ -43,12 +43,12 @@ func (h *handlers) setFrontmatter(fields []schema.Field) coreTool {
 func (h *handlers) writeDoc(fields []schema.Field) coreTool {
 	fargs := createArgs(fields)
 	input := object(jsonx.New(
-		"mode", enum(core.WriteDocModes, "create", "See the tool description."),
+		"action", enum(core.WriteDocActions, "create", "See the tool description."),
 		"body", optStr("Markdown without frontmatter: the whole doc, or the section's content. Omit for delete_section and replace_text."),
 		"vault", h.vaultProp("Which vault."),
 		"relative_path", optStr("Path from the vault root: required to create, or the doc to edit instead of doc_id."),
 		"doc_id", optStr(core.DocRefHelp("On create, the new doc's id; otherwise the doc to edit")),
-		"heading", optStr(`The section to edit: a heading_path or section slug from read_doc's outline, or a unique heading text without the #s; "" for the text before the first heading. Section modes, and replace_text to search only that section.`),
+		"heading", optStr(`The section to edit: a heading_path or section slug from read_doc's outline, or a unique heading text without the #s; "" for the text before the first heading. Section actions, and replace_text to search only that section.`),
 		"old_text", optStr("replace_text: the exact text to replace, copied from read_doc; it must occur exactly once in the body, or in the section heading names."),
 		"new_text", optStr(`replace_text: what old_text becomes; "" removes it.`),
 		"include_restricted", boolean("Edit a restricted doc."),
@@ -63,18 +63,18 @@ func (h *handlers) writeDoc(fields []schema.Field) coreTool {
 }
 
 // writeDocArgs reads write_doc's arguments. A create's missing body is one
-// of the problems its refusal lists, so only the section modes refuse it here.
+// of the problems its refusal lists, so only the section actions refuse it here.
 func writeDocArgs(h *handlers, p *params, fargs []write.Arg) (*core.Vault, core.WriteDocArgs) {
 	v := h.vault(p)
-	mode := p.choice("mode", core.WriteDocModes, "create")
+	action := p.choice("action", core.WriteDocActions, "create")
 	body := p.str("body")
-	if mode != "create" && mode != "delete_section" && mode != "replace_text" {
+	if action != "create" && action != "delete_section" && action != "replace_text" {
 		body = p.required("body")
 	}
 	return v, core.WriteDocArgs{
-		Mode:              mode,
+		Action:            action,
 		Body:              body,
-		NoBody:            mode == "create" && !p.given("body"),
+		NoBody:            action == "create" && !p.given("body"),
 		RelativePath:      p.str("relative_path"),
 		DocID:             p.str("doc_id"),
 		Heading:           p.opt("heading"),
@@ -86,12 +86,12 @@ func writeDocArgs(h *handlers, p *params, fargs []write.Arg) (*core.Vault, core.
 }
 
 // createRefusal is the refusal a write_doc create of args, a call with its
-// unknown arguments renamed or left out, would get; nil for another mode, a
+// unknown arguments renamed or left out, would get; nil for another action, a
 // call whose arguments are refused, or a create that would go through.
 func (h *handlers) createRefusal(args *jsonx.Obj) *jsonx.Obj {
 	p := &params{o: args}
 	v, w := writeDocArgs(h, p, createArgs(h.fields()))
-	if p.err != nil || w.Mode != "create" {
+	if p.err != nil || w.Action != "create" {
 		return nil
 	}
 	return core.CreateRefusal(v, w)
@@ -186,5 +186,5 @@ replace_text: replace old_text with new_text ("" removes it) where it
     change a sentence or a bullet. Include the line break in old_text to
     remove a whole line. Frontmatter is never searched; set_frontmatter
     changes it.
-Section modes and replace_text keep the frontmatter as it is except last_reviewed, which
+Section actions and replace_text keep the frontmatter as it is except last_reviewed, which
 becomes today. Restricted docs need include_restricted and Touch ID.`

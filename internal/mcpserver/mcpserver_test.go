@@ -377,12 +377,12 @@ func TestWriteDocCreatesThenEditsASection(t *testing.T) {
 	if r, isErr := call(t, s, "write_doc", create); isErr || !r.Bool("ok") || r.Str("relative_path") != rel {
 		t.Fatal(jsonx.Compact(r))
 	}
-	r, isErr := call(t, s, "write_doc", map[string]any{"mode": "replace_section", "doc_id": "rb-rotate-example-token",
+	r, isErr := call(t, s, "write_doc", map[string]any{"action": "replace_section", "doc_id": "rb-rotate-example-token",
 		"heading": "Steps", "body": "1. Run `y`.\n"})
 	if isErr || !r.Bool("ok") || !strings.HasSuffix(tk.Read(t, filepath.Join(root, rel)), "## Steps\n\n1. Run `y`.\n") {
 		t.Fatal(jsonx.Compact(r))
 	}
-	if r, isErr := call(t, s, "write_doc", map[string]any{"mode": "rewrite", "body": "x"}); !isErr || !strings.Contains(r.Str("error"), "mode: input should be") {
+	if r, isErr := call(t, s, "write_doc", map[string]any{"action": "rewrite", "body": "x"}); !isErr || !strings.Contains(r.Str("error"), "action: input should be") {
 		t.Fatal(jsonx.Compact(r))
 	}
 }

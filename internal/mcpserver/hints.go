@@ -53,7 +53,7 @@ var toolMeta = map[string]mcp.Meta{
 // once its binary has been replaced.
 var outputSchemas = map[string]json.RawMessage{
 	"find": outSchema(jsonx.New(
-		"mode", ty("string"), "filters", ty("object"),
+		"by", ty("string"), "filters", ty("object"),
 		"fallback", ty("string"), "match_count", ty("integer"), "words", textList(), "ranking", ty("string"),
 		"exact_match", jsonx.New("type", "object", "properties", jsonx.New("doc_id", ty("string"), "matched", ty("string"))),
 		"recommended", ty("object"), "hits", records(core.HitFields),
@@ -109,7 +109,7 @@ var outputSchemas = map[string]json.RawMessage{
 	// subsections the ones a replaced section would drop, and count and
 	// sections how often and where an ambiguous old_text occurs.
 	"write_doc": outSchema(writeProps().Merge(jsonx.New(
-		"mode", ty("string"), "heading", ty("string"),
+		"action", ty("string"), "heading", ty("string"),
 		"candidates", textList(), "subsections", textList(), "count", ty("integer"), "sections", textList()))),
 	"move_doc": outSchema(jsonx.New(
 		"doc_id", ty("string"),

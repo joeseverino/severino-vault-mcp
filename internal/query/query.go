@@ -39,7 +39,7 @@ func Hit(d *vault.Doc) *jsonx.Obj {
 		"environment", d.Environment,
 		"status", d.Status,
 		"sensitivity", string(d.Sensitivity),
-		"obsidian_path", d.RelativePath,
+		"relative_path", d.RelativePath,
 		"tags", slices.Clone(d.Tags),
 		"last_reviewed", d.LastReviewedValue(),
 	)

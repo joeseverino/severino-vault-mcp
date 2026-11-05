@@ -33,7 +33,10 @@ TOML parser; nothing else.
   `pystr.Quoted` writes a list into a message, and no fmt call formats a
   slice: `TestListsReachTextThroughQuoted`; an enum's "must be one of"
   wording is spelled only in `schema`, and every other message calls
-  `schema.NotIn` or `Profile.FieldError`: `TestEnumWordingHasOneHome`).
+  `schema.NotIn` or `Profile.FieldError`: `TestEnumWordingHasOneHome`;
+  `core.Concepts` names each idea the tools share by one word, and no tool
+  argument, result key or CLI argument is one of its synonyms:
+  `TestOneNamePerConcept`).
 
 ## Shape
 

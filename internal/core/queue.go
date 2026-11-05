@@ -1090,7 +1090,7 @@ func (s *queueStore) checkBody(a QueueArgs, p queueProject, retry ...any) *jsonx
 			}
 		}
 		return failNext("body takes the doc_id of a doc holding the item's detail, not the detail itself; a doc_id is "+queue.TokenRule,
-			Call("write_doc", "mode", "create", "relative_path", path.Join(p.dir, name+".md"), "body", body)+
+			Call("write_doc", "action", "create", "relative_path", path.Join(p.dir, name+".md"), "body", body)+
 				" to hold the detail, then "+qcall(append(retry, "body", "<its doc_id>")...))
 	}
 	if errs := s.v.Profile.DocRefProblems("body", body, s.v.Loader.Index(false).Has); len(errs) > 0 {

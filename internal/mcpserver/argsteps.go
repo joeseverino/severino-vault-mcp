@@ -212,14 +212,18 @@ func want(p prop, msg string) string {
 }
 
 // meantArg is the argument of valid, not yet taken by the call, that an
-// unknown name most plausibly meant: its singular or plural, a name agents
-// reach for in its place, or the one name within two edits of it.
+// unknown name most plausibly meant: its singular or plural, the concept a
+// synonym names, a name agents reach for in its place, or the one name
+// within two edits of it.
 func meantArg(u string, valid []string, taken func(string) bool) string {
 	free := func(v string) bool { return v != u && slices.Contains(valid, v) && !taken(v) }
 	for _, v := range []string{u + "s", strings.TrimSuffix(u, "s")} {
 		if free(v) {
 			return v
 		}
+	}
+	if c := core.ConceptOf(u); free(c) {
+		return c
 	}
 	for _, v := range argSynonyms[u] {
 		if free(v) {
@@ -233,18 +237,17 @@ func meantArg(u string, valid []string, taken func(string) bool) string {
 }
 
 // argSynonyms are names agents pass for a declared argument that share no
-// spelling with it, so no edit distance finds them: each lists the
+// spelling with it, so no edit distance finds them, and that name another
+// concept elsewhere (Concepts holds the ones that never do): each lists the
 // arguments it may mean, in order, and the first the tool takes and the call
 // leaves free is the one. A slug names a doc until doc_id is given, then a
 // section.
 var argSynonyms = map[string][]string{
-	"content":   {"body"},
-	"text":      {"body", "query"},
-	"operation": {"mode", "action"},
-	"action":    {"mode"},
-	"slug":      {"doc_id", "sections", "heading"},
-	"path":      {"relative_path", "doc_id"},
-	"heading":   {"sections"},
+	"content": {"body"},
+	"text":    {"body", "query"},
+	"slug":    {"doc_id", "sections", "heading"},
+	"path":    {"relative_path", "doc_id"},
+	"heading": {"sections"},
 }
 
 // closestArg is the one declared name within two edits of an unknown one.
