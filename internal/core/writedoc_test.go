@@ -309,7 +309,7 @@ func TestAPartSlugTargetsOnlyThatPart(t *testing.T) {
 	path := sectionDoc(t, root, body)
 	v := tk.Vault(root)
 	outline := jsonx.Compact(core.ReadDoc(v, "rb-section-ops", core.ReadArgs{Fields: []string{"outline"}}))
-	if !strings.Contains(outline, `"stages-part-2"`) {
+	if !strings.Contains(outline, `"last_part":"stages-part-3"`) {
 		t.Fatalf("the doc does not wrap: %s", outline)
 	}
 	part := tk.Hits(core.ReadDoc(v, "rb-section-ops", core.ReadArgs{Sections: []string{"stages-part-2"}}), "sections")

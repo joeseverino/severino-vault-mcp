@@ -90,11 +90,23 @@ func TestReadDocOutlineSizesAreWhatEachSectionReadReturns(t *testing.T) {
 	longDoc(t, root, core.BoundedBodyChars+500)
 	v := tk.Vault(root)
 	r := core.ReadDoc(v, "rb-long-ops", core.ReadArgs{Fields: []string{"outline"}})
-	for _, e := range tk.Hits(r, "outline") {
-		s := core.ReadDoc(v, "rb-long-ops", core.ReadArgs{Sections: []string{e.Str("section")}})
+	read := func(ref string) int {
+		s := core.ReadDoc(v, "rb-long-ops", core.ReadArgs{Sections: []string{ref}})
 		text, _ := tk.Get(s, "sections.0.body").(string)
-		if tk.Get(e, "chars") != utf8.RuneCountInString(text) {
-			t.Errorf("%s: outline says %v chars, the read returns %d", e.Str("section"), tk.Get(e, "chars"), utf8.RuneCountInString(text))
+		return utf8.RuneCountInString(text)
+	}
+	for _, e := range tk.Hits(r, "outline") {
+		want := 0
+		if e.Has("parts") {
+			// A run of parts is the sum of reading each part by position.
+			for p := tk.Get(e, "first_position").(int); p <= tk.Get(e, "last_position").(int); p++ {
+				want += read(strconv.Itoa(p))
+			}
+		} else {
+			want = read(e.Str("section"))
+		}
+		if tk.Get(e, "chars") != want {
+			t.Errorf("%s: outline says %v chars, the read returns %d", e.Str("section"), tk.Get(e, "chars"), want)
 		}
 	}
 }
@@ -158,17 +170,19 @@ func strs(o *jsonx.Obj, k string) []string {
 	return nil
 }
 
-// A heading that splits into hundreds of parts is one outline entry, every
-// part still reads by slug or position, and the whole bounded answer stays
-// inside its budget however many sections the doc has.
-func TestReadDocBoundedAnswerCollapsesPartsAndStaysInBudget(t *testing.T) {
+// A heading that splits into hundreds of parts is one outline entry in
+// every answer that carries the outline, every part still reads by slug or
+// position, and the bounded answer stays inside its budget however many
+// sections the doc has.
+func TestReadDocOutlineCollapsesPartsEverywhereAndStaysInBudget(t *testing.T) {
 	root := tk.FakeVault(t)
 	var b strings.Builder
 	b.WriteString("Lead line.\n\n## Lessons\n\n")
 	for range 4000 {
 		b.WriteString("- lesson " + strings.Repeat("word ", 40) + "\n")
 	}
-	for i := range 400 {
+	const headings = 400
+	for i := range headings {
 		b.WriteString("\n## Heading number " + strings.Repeat("x", 20) + strings.Repeat("y", i%7) + " " + strconv.Itoa(i) + "\n\nText.\n")
 	}
 	tk.Doc(t, filepath.Join(root, "03 Runbooks", "Many Parts.md"), `
@@ -183,37 +197,22 @@ last_reviewed: 2026-05-01
 `, b.String())
 	v := tk.Vault(root)
 	full := tk.Hits(core.ReadDoc(v, "rb-many-parts", core.ReadArgs{Fields: []string{"outline"}}), "outline")
-	r := core.ReadDoc(v, "rb-many-parts", core.ReadArgs{})
-	if !r.Bool("truncated") {
-		t.Fatal(jsonx.Compact(r))
+	// The lead, the split heading, and each other heading: one entry apiece.
+	if len(full) != 2+headings {
+		t.Fatalf("the full outline has %d entries for %d headings and a lead", len(full), 1+headings)
 	}
-	outline := tk.Hits(r, "outline")
-	if len(outline) == 0 || len(outline) >= len(full) {
-		t.Fatalf("outline has %d entries of %d sections", len(outline), len(full))
-	}
-	raw, _ := r.Get("outline")
-	if got := len(r.Str("lead")) + len(jsonx.Compact(raw)); got > core.BoundedAnswerChars {
-		t.Fatalf("lead and outline take %d chars, budget %d", got, core.BoundedAnswerChars)
-	}
-	first := outline[1]
-	parts := 0
-	for _, e := range full {
-		if strings.HasPrefix(e.Str("section"), "lessons-part-") {
-			parts++
-		}
-	}
-	if parts < 100 || tk.Get(first, "parts") != parts || first.Str("first_part") != "lessons-part-1" ||
-		first.Str("last_part") != "lessons-part-"+strconv.Itoa(parts) {
+	first := full[1]
+	parts := tk.Get(first, "parts").(int)
+	if parts < 100 || first.Str("heading_path") != "Lessons" || first.Str("first_part") != "lessons-part-1" ||
+		first.Str("last_part") != "lessons-part-"+strconv.Itoa(parts) ||
+		tk.Get(first, "first_position") != 2 || tk.Get(first, "last_position") != parts+1 {
 		t.Fatal(jsonx.Compact(first))
 	}
-	total := 0
-	for _, e := range full[:parts+1] {
-		if strings.HasPrefix(e.Str("section"), "lessons-part-") {
-			total += tk.Get(e, "chars").(int)
-		}
-	}
-	if tk.Get(first, "chars") != total {
-		t.Fatalf("collapsed chars %v, parts sum %d", tk.Get(first, "chars"), total)
+	// A position still counts parts: the heading after the run is at the
+	// position after its last part.
+	after := core.ReadDoc(v, "rb-many-parts", core.ReadArgs{Sections: []string{strconv.Itoa(parts + 2)}})
+	if tk.Get(after, "sections.0.section") != full[2].Str("section") {
+		t.Fatalf("position %d reads %v, want %s", parts+2, tk.Get(after, "sections.0.section"), full[2].Str("section"))
 	}
 	for _, ref := range []string{first.Str("last_part"), strconv.Itoa(tk.Get(first, "last_position").(int))} {
 		s := core.ReadDoc(v, "rb-many-parts", core.ReadArgs{Sections: []string{ref}})
@@ -221,7 +220,90 @@ last_reviewed: 2026-05-01
 			t.Errorf("%s: %s", ref, jsonx.Compact(s)[:200])
 		}
 	}
-	if steps := strings.Join(strs(r, "next_steps"), "\n"); !strings.Contains(steps, "one part of a split heading") {
+
+	r := core.ReadDoc(v, "rb-many-parts", core.ReadArgs{})
+	if !r.Bool("truncated") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	outline := tk.Hits(r, "outline")
+	if len(outline) == 0 || len(outline) >= len(full) {
+		t.Fatalf("bounded outline has %d entries of %d", len(outline), len(full))
+	}
+	for i, e := range outline {
+		if jsonx.Compact(e) != jsonx.Compact(full[i]) {
+			t.Fatalf("bounded entry %d is %s, the full outline's %s", i, jsonx.Compact(e), jsonx.Compact(full[i]))
+		}
+	}
+	raw, _ := r.Get("outline")
+	if got := len(r.Str("lead")) + len(jsonx.Compact(raw)); got > core.BoundedAnswerChars {
+		t.Fatalf("lead and outline take %d chars, budget %d", got, core.BoundedAnswerChars)
+	}
+	steps := strings.Join(strs(r, "next_steps"), "\n")
+	if !strings.Contains(steps, "one part of a split heading") ||
+		!strings.Contains(steps, strconv.Itoa(len(full)-len(outline))+" more sections are not listed") {
+		t.Fatal(steps)
+	}
+
+	miss := core.ReadDoc(v, "rb-many-parts", core.ReadArgs{Sections: []string{"no-such-heading"}})
+	if got := tk.Hits(miss, "available_sections"); len(got) != len(full) || jsonx.Compact(got[1]) != jsonx.Compact(first) {
+		t.Fatalf("a section miss lists %d available sections, the outline %d", len(got), len(full))
+	}
+}
+
+// logNote writes a bounded note of top-level bullets under one heading,
+// each made by line(i), and returns the bounded read.
+func logNote(t *testing.T, docID string, line func(i int) string) *jsonx.Obj {
+	t.Helper()
+	root := tk.FakeVault(t)
+	var b strings.Builder
+	b.WriteString("What the note holds.\n\n## Entries\n\n")
+	for i := 0; utf8.RuneCountInString(b.String()) <= core.BoundedBodyChars; i++ {
+		b.WriteString("- " + line(i) + "\n")
+	}
+	tk.Doc(t, filepath.Join(root, "02 Infrastructure", docID+".md"), `
+doc_id: `+docID+`
+title: `+docID+`
+doc_type: architecture_note
+system: Example
+environment: other
+status: active
+sensitivity: internal
+last_reviewed: 2026-05-01
+`, b.String())
+	r := core.ReadDoc(tk.Vault(root), docID, core.ReadArgs{})
+	if !r.Bool("truncated") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	return r
+}
+
+// A bounded read of a log of dated entries names the log_entries list and
+// how many entries are open, which no outline shows.
+func TestReadDocOfALogNamesItsOpenEntries(t *testing.T) {
+	entries, open := 0, 0
+	r := logNote(t, "infra-example-log", func(i int) string {
+		entries++
+		text := "2026-10-" + strconv.Itoa(10+i%20) + " · worker · example · lesson " + strconv.Itoa(i) + " " + strings.Repeat("word ", 12)
+		if i%3 == 0 {
+			return text + "→ fixed: abc1234"
+		}
+		open++
+		return text
+	})
+	steps := strs(r, "next_steps")
+	want := `log_entries(doc_id="infra-example-log") for its ` + strconv.Itoa(open) + " open entries"
+	if len(steps) == 0 || !strings.HasPrefix(steps[0], want) {
+		t.Fatalf("want a first step starting %q, got %q (%d entries)", want, steps, entries)
+	}
+}
+
+// A note of undated bullets, as a queue note's items are, is no log: the
+// queue tool reads those, never log_entries.
+func TestReadDocOfUndatedBulletsNamesNoLog(t *testing.T) {
+	r := logNote(t, "infra-example-queue", func(i int) string {
+		return "[ ] ex-" + strconv.Itoa(i) + " ship the piece " + strings.Repeat("word ", 12) + "⏫ 📅 2026-11-0" + strconv.Itoa(1+i%9)
+	})
+	if steps := strings.Join(strs(r, "next_steps"), "\n"); strings.Contains(steps, "log_entries") {
 		t.Fatal(steps)
 	}
 }

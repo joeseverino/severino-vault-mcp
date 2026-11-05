@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -387,4 +388,36 @@ func (v *Vault) sectionSteps(d *vault.Doc, mode string) func(string) []string {
 			Call("write_doc", "action", mode, "doc_id", d.DocID) + " with heading set to a heading_path or section slug from it",
 		}
 	}
+}
+
+// logStep is the step a bounded read of a log note leads with: log_entries
+// lists its open entries, which the outline cannot show. A log note is one
+// whose top-level bullets mostly open with an ISO 8601 date, as an
+// appender writes each entry; a queue note's items and a plan's lists are
+// bullets too, and the date is what tells them apart. ok is false for any
+// other doc.
+func logStep(d *vault.Doc) (step string, ok bool) {
+	es := sections.Entries(d.Body, 1)
+	dated, open := 0, 0
+	for _, e := range es {
+		if datedEntry(e.Text) {
+			dated++
+		}
+		if !e.Closed {
+			open++
+		}
+	}
+	if len(es) == 0 || dated*2 <= len(es) {
+		return "", false
+	}
+	return Call("log_entries", "doc_id", d.DocID) +
+		fmt.Sprintf(" for its %d open entries: this note is a dated log of %d entries, one top-level bullet each, which log_entries lists and closes", open, len(es)), true
+}
+
+// datedEntry reports whether an entry's text opens with an ISO 8601 date.
+func datedEntry(text string) bool {
+	if len(text) < 10 || !schema.IsISODate(text[:10]) {
+		return false
+	}
+	return len(text) == 10 || text[10] < '0' || text[10] > '9'
 }

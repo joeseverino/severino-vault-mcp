@@ -18,9 +18,11 @@ adds. Every shared tool takes `vault` (default labs).
    Read the hit's section first (`read_doc(doc_id, sections=[section])`).
    A doc over 20,000 characters read with no sections answers with its lead
    and outline (each section's size; a heading split into many parts is one
-   entry, read a part by its slug or position) and `truncated: true`. A doc
-   whose last headings repeat one heading stamped with an ISO 8601 date-time
-   (a report entries are appended to) answers the same way with its newest
+   entry in every outline, `fields=["outline"]` too, read a part by its slug
+   or position) and `truncated: true`. A long log of dated entries also
+   names `log_entries` and its open-entry count: list those, not the
+   outline. A doc whose last headings repeat one heading stamped with an ISO
+   8601 date-time (a report entries are appended to) answers the same way with its newest
    entry in `sections`, when that is shorter than the whole; pick sections
    from it by slug, heading path, heading text, unique slug prefix or 1-based
    position, or ask for `fields=["body"]` when you need all of it. Read a doc

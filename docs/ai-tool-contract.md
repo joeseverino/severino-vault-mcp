@@ -545,15 +545,22 @@ condensed `outline`, and `next_steps` naming the H2 before it and
 and the answer is shorter than the whole read; otherwise the read is as
 above. Fields that name `body`, and the CLI's `read`, return the whole body.
 
-The `outline` (also `fields=["outline"]`) lists each section in order:
-`section` (its slug), `heading_path`, and `chars`, the size of what reading
-that entry returns. The outline of a bounded (`truncated`) answer is
-condensed: a run of consecutive parts of one heading is one entry with
-`parts`, `first_part`, `last_part`, `first_position`, `last_position` and the
-run's total `chars`; each part still reads by its slug or position. Lead and
-outline together stay within `core.BoundedAnswerChars` (8,000 characters of
-compact JSON); sections past it are left out and `next_steps` names
-`fields=["outline"]`, the full outline.
+The `outline` lists each section in order: `section` (its slug),
+`heading_path`, and `chars`, the size of what reading that entry returns. It
+has one shape in every answer that carries it (`fields=["outline"]`, a
+bounded answer, and a section miss's `available_sections`): a run of
+consecutive parts of one heading is one entry, its `section` the first
+part's slug, with `parts`, `first_part`, `last_part`, `first_position`,
+`last_position` and the run's total `chars`. Each part still reads by its
+slug, and a position still counts parts, so the entry after a run of 500
+parts is at the position after `last_position`. In a bounded answer, lead
+and outline together stay within `core.BoundedAnswerChars` (8,000 characters
+of compact JSON); entries past it are left out and `next_steps` names
+`fields=["outline"]`, the whole outline.
+
+A bounded answer for a log note, one whose top-level bullets mostly open
+with an ISO 8601 date, leads its `next_steps` with the `log_entries` list
+call and the note's open-entry count.
 
 `sections` takes, for each entry, one of:
 

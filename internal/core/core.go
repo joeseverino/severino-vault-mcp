@@ -446,12 +446,34 @@ func narrow(base *jsonx.Obj, d *vault.Doc, refs []string, available []*jsonx.Obj
 
 // outline is the doc's sections in order, each with the size in characters
 // of what reading it by its slug returns, so a caller can pick the part it
-// needs before paying for it.
+// needs before paying for it. A run of consecutive parts of one heading is
+// one entry: the section is the first part's slug, with parts, first_part,
+// last_part, first_position, last_position (1-based, as read_doc's sections
+// accepts) and the run's total chars, so a heading split into hundreds of
+// parts costs one entry.
 func outline(d *vault.Doc) []*jsonx.Obj {
+	all := sections.Outline(d.Body)
 	out := []*jsonx.Obj{}
-	for _, e := range sections.Outline(d.Body) {
-		out = append(out, jsonx.New("section", e.Section.Slug, "heading_path", e.Section.HeadingPath,
-			"chars", utf8.RuneCountInString(e.Target.Span(d.Body))))
+	for i := 0; i < len(all); {
+		e := all[i]
+		next := i + 1
+		chars := utf8.RuneCountInString(e.Target.Span(d.Body))
+		if e.Section.Part > 0 {
+			base := strings.TrimSuffix(e.Section.HeadingPath, fmt.Sprintf(" (part %d)", e.Section.Part))
+			for next < len(all) && all[next].Section.Part > 0 && strings.TrimSuffix(all[next].Section.HeadingPath, fmt.Sprintf(" (part %d)", all[next].Section.Part)) == base {
+				chars += utf8.RuneCountInString(all[next].Target.Span(d.Body))
+				next++
+			}
+			if next-i > 1 {
+				out = append(out, jsonx.New("section", e.Section.Slug, "heading_path", base, "parts", next-i,
+					"first_part", e.Section.Slug, "last_part", all[next-1].Section.Slug,
+					"first_position", i+1, "last_position", next, "chars", chars))
+				i = next
+				continue
+			}
+		}
+		out = append(out, jsonx.New("section", e.Section.Slug, "heading_path", e.Section.HeadingPath, "chars", chars))
+		i = next
 	}
 	return out
 }
@@ -487,6 +509,9 @@ func bound(base *jsonx.Obj, d *vault.Doc) *jsonx.Obj {
 		}
 	}
 	var steps []string
+	if step, ok := logStep(d); ok {
+		steps = append(steps, step)
+	}
 	if omitted > 0 {
 		steps = append(steps, Call("read_doc", "doc_id", d.DocID, "fields", []string{"outline"})+
 			fmt.Sprintf(" for the full outline: %d more sections are not listed here", omitted))
@@ -602,6 +627,9 @@ func entryRead(base *jsonx.Obj, d *vault.Doc, t sections.Target) *jsonx.Obj {
 	condensed, omitted := boundedOutline(d, BoundedAnswerChars-utf8.RuneCountInString(leadText))
 	base.Set("outline", condensed)
 	var steps []string
+	if step, ok := logStep(d); ok {
+		steps = append(steps, step)
+	}
 	var before string
 	for _, h := range sections.Headings(d.Body) {
 		if h.Level == 2 && h.Line < t.Line {
@@ -625,43 +653,18 @@ func entryRead(base *jsonx.Obj, d *vault.Doc, t sections.Target) *jsonx.Obj {
 const BoundedAnswerChars = 8_000
 
 // boundedOutline is the outline a bounded read returns, within budget
-// characters. A run of consecutive parts of one heading is one entry: the
-// section is the first part's slug, with parts, first_part, last_part,
-// first_position, last_position (1-based, as read_doc's sections accepts)
-// and the run's total chars. Entries past the budget are left out and
-// counted.
+// characters. Entries past the budget are left out and counted.
 func boundedOutline(d *vault.Doc, budget int) (entries []*jsonx.Obj, omitted int) {
-	all := sections.Outline(d.Body)
+	all := outline(d)
 	used := 0
-	for i := 0; i < len(all); {
-		e := all[i]
-		var o *jsonx.Obj
-		next := i + 1
-		chars := utf8.RuneCountInString(e.Target.Span(d.Body))
-		if e.Section.Part > 0 {
-			base := strings.TrimSuffix(e.Section.HeadingPath, fmt.Sprintf(" (part %d)", e.Section.Part))
-			for next < len(all) && all[next].Section.Part > 0 && strings.TrimSuffix(all[next].Section.HeadingPath, fmt.Sprintf(" (part %d)", all[next].Section.Part)) == base {
-				chars += utf8.RuneCountInString(all[next].Target.Span(d.Body))
-				next++
-			}
-			if next-i > 1 {
-				o = jsonx.New("section", e.Section.Slug, "heading_path", base, "parts", next-i,
-					"first_part", e.Section.Slug, "last_part", all[next-1].Section.Slug,
-					"first_position", i+1, "last_position", next, "chars", chars)
-			}
-		}
-		if o == nil {
-			o = jsonx.New("section", e.Section.Slug, "heading_path", e.Section.HeadingPath, "chars", chars)
-		}
+	for i, o := range all {
 		used += len(jsonx.Compact(o)) + 1
 		if used > budget {
-			omitted = len(all) - i
-			break
+			return entries, len(all) - i
 		}
 		entries = append(entries, o)
-		i = next
 	}
-	return entries, omitted
+	return entries, 0
 }
 
 // lead is the text before the doc's first section heading, up to leadChars
@@ -690,9 +693,12 @@ type ReadArgs struct {
 }
 
 // DocFields are the fields read_doc can return. outline is the doc's
-// sections, slug, heading path and size, without their text.
+// sections, slug, heading path and size, without their text; a split
+// heading's run of parts adds parts, first_part, last_part, first_position
+// and last_position.
 var DocFields = append(append(typed("vault", tStr), metaFields...),
-	Field{Name: "body", Type: tStr}, list("outline", typed("section", tStr, "heading_path", tStr, "chars", tInt)))
+	Field{Name: "body", Type: tStr}, list("outline", typed("section", tStr, "heading_path", tStr, "chars", tInt,
+		"parts", tInt, "first_part", tStr, "last_part", tStr, "first_position", tInt, "last_position", tInt)))
 
 // leanDoc is read_doc by default: the body, and the frontmatter an agent acts
 // on (whether the doc is current and how old its review is).
