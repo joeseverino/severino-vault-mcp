@@ -254,7 +254,7 @@ func init() {
 				{Name: "--agent", Help: "add: the worker's agent id. list: that agent's items. set, close: the item by agent; set with an id writes the agent onto that item.", TakesValue: true},
 				{Name: "--origin", Help: "add: the repo (or working directory) of the session that sent the worker. list: items from it.", TakesValue: true},
 				{Name: "--include-origin", Help: "list: also the delegated items in any queue whose origin is this repo."},
-				{Name: "--kind", Help: "add: next, delegated, decision or follow-up. list: only this kind. set: delegated, for a next or follow-up item (the only change).", TakesValue: true},
+				{Name: "--kind", Help: "add: next, delegated, decision or follow-up. list: only this kind. set: any other kind, keeping its id and links; leaving delegated empties agent and owner and sets open, as release does, and a decision becomes delegated only with claim.", TakesValue: true},
 				{Name: "--text", Help: "add: one line saying what the work is. set: replace it.", TakesValue: true},
 				{Name: "--owner", Help: "add, set: who holds the item, one word ('' or - for nobody). list: that owner's items.", TakesValue: true},
 				{Name: "--pr", Help: "Link: a PR number or URL ('' removes it on set).", TakesValue: true},

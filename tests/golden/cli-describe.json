@@ -1090,7 +1090,7 @@
           "name": "--kind",
           "positional": false,
           "required": false,
-          "help": "add: next, delegated, decision or follow-up. list: only this kind. set: delegated, for a next or follow-up item (the only change).",
+          "help": "add: next, delegated, decision or follow-up. list: only this kind. set: any other kind, keeping its id and links; leaving delegated empties agent and owner and sets open, as release does, and a decision becomes delegated only with claim.",
           "flags": [
             "--kind"
           ],

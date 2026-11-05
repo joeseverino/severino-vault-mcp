@@ -31,7 +31,7 @@ func (h *handlers) queue() coreTool {
 		"agent", optStr("add: the worker's agent id. list: only that agent's items. set, close: the item by agent instead of id; set with id writes the agent onto that item."),
 		"origin", optStr("add: the sending session's repo or working directory. list: only items from it."),
 		"include_origin", boolean("list: also delegated items anywhere whose origin is this repo."),
-		"kind", optStr("add: "+strings.Join(queue.Kinds, ", ")+". list: only this kind. set: delegated, for a next or follow-up item (the only change)."),
+		"kind", optStr("add: "+strings.Join(queue.Kinds, ", ")+". list: only this kind. set: any other kind, keeping its id and links; leaving delegated empties agent and owner and sets open, as release does, and a decision becomes delegated only with claim."),
 		"text", optStr("add: one line saying what the work is. set: replace it. Escaped in the note, never by you."),
 		"owner", optStr("add, set: who holds the item (one word; \"\" or \"-\" for nobody). list: only that owner's items."),
 		"links", jsonx.New("type", []string{"object", "null"}, "properties", linkProps, "additionalProperties", false,

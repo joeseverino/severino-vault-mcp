@@ -1392,7 +1392,7 @@ func (s *queueStore) set(a QueueArgs) *jsonx.Obj {
 			}
 			it.Resolution = resolution
 		}
-		if queue.Done(it.Status) && (a.Claim || a.Status != "") {
+		if queue.Done(it.Status) && (a.Claim || a.Status != "" || a.Kind != "" && a.Kind != it.Kind) {
 			return failNext(fmt.Sprintf("%s is %s; a done item is not reopened or claimed", id, it.Status),
 				qcall("action", "add", "kind", "next", "text", "...")+" to file the work as a new item")
 		}
@@ -1429,10 +1429,16 @@ func (s *queueStore) set(a QueueArgs) *jsonx.Obj {
 			}
 		}
 		if a.Kind != "" && a.Kind != it.Kind {
-			claimedDecision := a.Claim && it.Kind == "decision"
-			if a.Kind != "delegated" || (it.Kind != "next" && it.Kind != "follow-up" && !claimedDecision) {
-				return failNext(fmt.Sprintf("set changes a next or follow-up item, or a decision claimed with claim, to delegated; %s is %s, not %s", id, it.Kind, a.Kind),
-					qcall("action", "close", "id", id, "resolution", "...")+" and add the "+a.Kind+" item instead")
+			// A decision reaches a worker only through a claim, which checks
+			// who owns it; next, follow-up and decision move among themselves
+			// keeping owner, agent and status.
+			if a.Kind == "delegated" && it.Kind == "decision" && !a.Claim {
+				return failNext(fmt.Sprintf("%s is a decision; it becomes delegated only with claim, which checks who owns it", id),
+					qcall("action", "set", "id", id, "claim", true, "owner", "...", "kind", "delegated"))
+			}
+			// Leaving delegated hands the item back from its worker, as release does.
+			if it.Kind == "delegated" {
+				it.Agent, it.Owner, it.Status = "", "", "open"
 			}
 			it.Kind = a.Kind
 		}

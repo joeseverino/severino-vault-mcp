@@ -200,7 +200,10 @@ closest project).
   too; one locked edit, so a lost claim changes
   nothing). An agent may hold several items. `release=true` hands one back
   to the queue as unowned next work; `status="returned"` marks a delegated
-  item handed back; `links={...}` records a pr, branch, commit or slug. A
+  item handed back; `links={...}` records a pr, branch, commit or slug.
+  `kind=...` moves an item to another kind in place, keeping its id, links
+  and every `blocked_by` naming it (leaving `delegated` releases it as
+  `release` does); never close and re-add it. A
   `warning` in the result means another agent held the item you changed.
 - `queue(action="close", id=..., resolution="repo@sha")` closes it
   (`status="dropped"` with the reason as the resolution for work not done).

@@ -390,6 +390,14 @@ it as a whole token, so `hq-1` never finds `hq-10`. One item is read by `id`. `d
 - `queue set <id> --release` empties agent and owner, turns `delegated`
   into `next` and sets `open`; with `--agent`, only if that agent holds the
   item. It takes no `--claim`, `--owner`, `--status` or `--kind`.
+- `queue set <id> --kind <kind>` changes an open or returned item's kind in
+  place: its id, text, links and every `dependsOn` naming it stay. Among
+  `next`, `follow-up` and `decision` its owner, agent and status stay too;
+  a `delegated` item leaving that kind is handed back as `--release` does
+  (agent and owner emptied, status `open`), with any `--owner` or
+  `--agent` given in the same call written after. A `decision` becomes
+  `delegated` only with `--claim`, and a closed or dropped item's kind
+  does not change.
 - A `set` or `close` that changes an item another agent holds goes
   through, with `warning`: `<id> was held by agent <agent>`.
 - `queue close --items <id>=<resolution> <id> ...` (the MCP tool's `items`,
