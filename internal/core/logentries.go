@@ -259,16 +259,14 @@ func (x logEdit) apply(b *sections.Body, e sections.Entry, resolution string) st
 	line := strings.TrimRight(b.Lines[e.Index], " \t\r")
 	text := e.Text
 	if x.a.Action == "annotate" {
-		// The resolution is everything after the first mark, as
-		// sections.Entries reads it.
-		before, _, _ := strings.Cut(line, sections.ResolutionMark)
+		before, _, _ := sections.SplitResolution(line)
 		line = strings.TrimRight(before, " \t")
-		before, _, _ = strings.Cut(text, sections.ResolutionMark)
+		before, _, _ = sections.SplitResolution(text)
 		text = strings.TrimRight(before, " \t")
 	}
 	if !x.a.Reopen {
-		line += sections.ResolutionMark + resolution
-		text += sections.ResolutionMark + resolution
+		line = sections.Resolve(line, resolution)
+		text = sections.Resolve(text, resolution)
 	}
 	b.Lines[e.Index] = line
 	return text

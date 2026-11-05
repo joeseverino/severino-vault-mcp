@@ -304,3 +304,53 @@ func TestLogEntriesAnnotateByLine(t *testing.T) {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
+
+// quotedMarkOpen is a lesson quoting the resolution mark as severino-claude's
+// lessonlog files it, with the mark written as " -> "; quotedMarkClosed is
+// the same lesson quoting the mark itself, closed. lessonlog's tests hold
+// the same two lines to the same reading.
+const (
+	quotedMarkOpen   = "2026-10-21 · worker · repo-c · split at the last ` -> ` of a line"
+	quotedMarkClosed = "2026-10-21 · worker · repo-c · split at the last ` → ` of a line → fixed: abc"
+)
+
+// The last mark on a line separates an entry from its resolution, and a
+// resolution written through close or annotate carries no mark of its own,
+// so the entry reads back with exactly the resolution it was given.
+func TestLogEntriesResolutionIsAfterTheLastMark(t *testing.T) {
+	v, root := logVault(t, "# Example Log\n\n- "+quotedMarkOpen+"\n- "+quotedMarkClosed+"\n")
+	path := filepath.Join(root, logRel)
+	read := func() []string {
+		t.Helper()
+		r := core.LogEntries(v, "infra-example-log", core.LogArgs{Action: "list", Fields: []string{"text", "closed", "resolution"}})
+		raw, _ := r.Get("entries")
+		var out []string
+		for _, e := range raw.([]*jsonx.Obj) {
+			out = append(out, jsonx.Compact(e))
+		}
+		return out
+	}
+	entry := func(text string, resolution any) string {
+		return jsonx.Compact(jsonx.New("text", text, "closed", resolution != nil, "resolution", resolution))
+	}
+	if got, want := read(), []string{entry(quotedMarkOpen, nil), entry(quotedMarkClosed, "fixed: abc")}; !slices.Equal(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+
+	r := core.LogEntries(v, "infra-example-log", core.LogArgs{Action: "annotate", Match: "` → `", Resolution: "fixed: def → with a guard"})
+	if !r.Bool("ok") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = core.LogEntries(v, "infra-example-log", core.LogArgs{Action: "close", Match: "` -> `", Resolution: "→ moved → later"})
+	if !r.Bool("ok") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	closedText := "2026-10-21 · worker · repo-c · split at the last ` → ` of a line → fixed: def -> with a guard"
+	openText := quotedMarkOpen + " → -> moved -> later"
+	if got, want := read(), []string{entry(openText, "-> moved -> later"), entry(closedText, "fixed: def -> with a guard")}; !slices.Equal(got, want) {
+		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	if text := tk.Read(t, path); !strings.Contains(text, "\n- "+openText+"\n- "+closedText+"\n") {
+		t.Fatal(text)
+	}
+}

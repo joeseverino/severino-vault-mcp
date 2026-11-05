@@ -573,7 +573,10 @@ each read one of them. Neither releases text.
 
 `log_entries` works a log note's entries: each top-level bullet of its body
 is one, numbered by its line in the file and closed once its text carries
-` → <resolution>`. `list` returns `{line, text}` per entry (`fields` adds
+` → <resolution>`. The last ` → ` on the line separates the entry from its
+resolution, so an entry's own text may quote the mark; `close` and
+`annotate` write a resolution's own ` → ` as ` -> `, so it reads back as
+given. `list` returns `{line, text}` per entry (`fields` adds
 `closed` and `resolution`), open ones unless `open_only=false`.
 
 `close` (on an open entry) and `annotate` (on a closed one, replacing its
