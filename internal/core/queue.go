@@ -94,10 +94,11 @@ type QueueArgs struct {
 // QueueItemFields are the fields a queue item carries. owner is null when
 // nobody holds the item; links holds the typed links given; blocked_by,
 // body, agent, origin, repos, base, owns, transcript, created, priority
-// and resolution appear only when set.
+// and resolution appear only when set. A list returning blocked_by puts
+// blocked_by_status beside it: each blocker's id and status, in order.
 var QueueItemFields = append(typed("id", tStr, "project", tStr, "kind", tStr, "status", tStr, "owner", tOptStr, "text", tStr),
 	Field{Name: "links", Type: "object", Inner: typed("pr", tStr, "branch", tStr, "commit", tStr, "slug", tStr)},
-	Field{Name: "blocked_by", Type: tList}, Field{Name: "body", Type: tStr},
+	Field{Name: "blocked_by", Type: tList}, list("blocked_by_status", typed("id", tStr, "status", tStr)), Field{Name: "body", Type: tStr},
 	Field{Name: "agent", Type: tStr}, Field{Name: "origin", Type: tStr}, Field{Name: "repos", Type: tList},
 	Field{Name: "base", Type: tStr}, Field{Name: "owns", Type: tList}, Field{Name: "transcript", Type: tStr}, Field{Name: "created", Type: tStr}, Field{Name: "priority", Type: tStr}, Field{Name: "resolution", Type: tStr})
 
@@ -909,7 +910,11 @@ func (s *queueStore) create(p queueProject) *jsonx.Obj {
 
 // ----- items ---------------------------------------------------------------
 
-func itemObj(it queue.Item, project string) *jsonx.Obj {
+func itemObj(it queue.Item, project string) *jsonx.Obj { return listedItemObj(it, project, nil) }
+
+// listedItemObj is itemObj with blocked_by_status after blocked_by when
+// blockerStatus is given.
+func listedItemObj(it queue.Item, project string, blockerStatus func(string) string) *jsonx.Obj {
 	var owner any
 	if it.Owner != "" {
 		owner = it.Owner
@@ -923,6 +928,13 @@ func itemObj(it queue.Item, project string) *jsonx.Obj {
 	o := jsonx.New("id", it.ID, "project", project, "kind", it.Kind, "status", it.Status, "owner", owner, "text", it.Text, "links", links)
 	if len(it.BlockedBy) > 0 {
 		o.Set("blocked_by", slices.Clone(it.BlockedBy))
+		if blockerStatus != nil {
+			st := make([]*jsonx.Obj, 0, len(it.BlockedBy))
+			for _, b := range it.BlockedBy {
+				st = append(st, jsonx.New("id", b, "status", blockerStatus(b)))
+			}
+			o.Set("blocked_by_status", st)
+		}
 	}
 	for _, f := range [][2]string{{"body", it.Body}, {"agent", it.Agent}, {"origin", it.Origin}} {
 		if f[1] != "" {
@@ -2438,11 +2450,25 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			}
 		}
 	}
-	// ready needs each blocker's status, which may sit in another queue, or
-	// carry the prefix its project used before its queue_prefix changed.
-	closedIDs := func(id string) bool {
+	// ready and blocked_by_status need each blocker's status, which may sit
+	// in another queue, or carry the prefix its project used before its
+	// queue_prefix changed; an id no readable queue holds is missing.
+	blockerStatus := func(id string) string {
 		_, it, f := s.locate(id)
-		return f == nil && queue.Done(it.Status)
+		if f != nil || it.ID == "" {
+			return "missing"
+		}
+		return it.Status
+	}
+	closedIDs := func(id string) bool { return queue.Done(blockerStatus(id)) }
+	// blocked_by_status comes with blocked_by, or when asked for by name.
+	var withBlockers func(string) string
+	_, byIDs := m["blocked_by"]
+	if _, byName := m["blocked_by_status"]; m == nil || byIDs || byName {
+		withBlockers = blockerStatus
+		if byIDs {
+			m = m.with("blocked_by_status")
+		}
 	}
 	origin := originRepo(a.Origin)
 	keep := func(it queue.Item) bool {
@@ -2461,7 +2487,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			!slices.ContainsFunc(it.BlockedBy, func(b string) bool { return !closedIDs(b) })
 	}
 	if a.ID != "" {
-		return s.listIDs(a, m, keep)
+		return s.listIDs(a, m, keep, withBlockers)
 	}
 	scoped := a.Project != "" || a.Repo != "" || a.Cwd != ""
 	var targets []queueProject
@@ -2525,7 +2551,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			if !home && (it.Kind != "delegated" || !slices.ContainsFunc(origins, func(o string) bool { return strings.EqualFold(o, it.Origin) })) || !keep(it) {
 				continue
 			}
-			o := itemObj(it, p.name)
+			o := listedItemObj(it, p.name, withBlockers)
 			if m != nil && a.Fields == nil {
 				o.Set("text", Gist(it.Text))
 			}
@@ -2557,7 +2583,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 // wherever they are filed, with their text whole. An id no queue holds is
 // reported in missing; one two queues hold is refused, as every action
 // refuses it.
-func (s *queueStore) listIDs(a QueueArgs, m mask, keep func(queue.Item) bool) *jsonx.Obj {
+func (s *queueStore) listIDs(a QueueArgs, m mask, keep func(queue.Item) bool, withBlockers func(string) string) *jsonx.Obj {
 	var given []string
 	for _, id := range queue.SplitList(a.ID) {
 		if id != "" && !slices.Contains(given, id) {
@@ -2583,7 +2609,7 @@ func (s *queueStore) listIDs(a QueueArgs, m mask, keep func(queue.Item) bool) *j
 			continue
 		}
 		if keep(it) {
-			matched.add(it, itemObj(it, p.name))
+			matched.add(it, listedItemObj(it, p.name, withBlockers))
 		}
 	}
 	out := jsonx.New("ok", true)

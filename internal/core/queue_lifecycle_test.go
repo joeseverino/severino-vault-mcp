@@ -299,7 +299,8 @@ func TestAMergeFoldsTheDuplicateIntoTheItemThatStays(t *testing.T) {
 	got := item(t, v, into)
 	want := jsonx.New("id", into, "project", "Example Tracker", "kind", "next", "status", "open", "owner", "alice",
 		"text", "Keep this (from "+from+") Duplicate", "links", jsonx.New("pr", "12", "branch", "pass/keep"),
-		"blocked_by", []string{blocker, other}, "repos", []string{"example-tracker", "example-tracker-ext"},
+		"blocked_by", []string{blocker, other},
+		"blocked_by_status", []*jsonx.Obj{jsonx.New("id", blocker, "status", "open"), jsonx.New("id", other, "status", "open")}, "repos", []string{"example-tracker", "example-tracker-ext"},
 		"created", "2026-10-22", "priority", "high")
 	if jsonx.Compact(got) != jsonx.Compact(want) {
 		t.Fatalf("merged item:\n got %s\nwant %s", jsonx.Compact(got), jsonx.Compact(want))

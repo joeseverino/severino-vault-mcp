@@ -62,7 +62,7 @@ func (h *handlers) queue() coreTool {
 				"each queue is rewritten once, and each item gets its own entry in results, so a refused one leaves the rest closed."),
 		"fields", strList("list: item fields to return. Default: id, kind, status, owner, text, priority (and project, origin "+
 			"on include_origin), with a long text cut to its first clause or about 300 characters and ending in …; "+
-			"name text here, or list by id, for it whole. Also links (or links.pr), blocked_by, body, agent, repos, base, owns, transcript, created, resolution."),
+			"name text here, or list by id, for it whole. Also links (or links.pr), blocked_by (with blocked_by_status, each blocker's id and status), body, agent, repos, base, owns, transcript, created, resolution."),
 	), nil)
 	return coreTool{"queue", descQueue, input, func(p *params) (*jsonx.Obj, error) {
 		v := h.vault(p)

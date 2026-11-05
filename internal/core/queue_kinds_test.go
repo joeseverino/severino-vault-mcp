@@ -63,3 +63,39 @@ func TestSetKindRefusesAnUnclaimedDecisionToDelegatedAndADoneItem(t *testing.T) 
 		t.Fatal(jsonx.Compact(got))
 	}
 }
+
+// A list returning blocked_by gives each blocker's status beside it, from
+// whichever queue holds the blocker, so a closed blocker reads apart from an
+// open one; blocked_by stays the list of ids.
+func TestListGivesEachBlockersStatusWithBlockedBy(t *testing.T) {
+	_, v := queueVault(t)
+	open := add(t, v, "Example Tracker", "next", "Open blocker")
+	shut := add(t, v, "Example Tracker", "next", "Closed blocker")
+	elsewhere := add(t, v, "example-site", "next", "Blocker in another queue")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: shut, Resolution: "example-tracker@abc1234"}))
+	waiting := add(t, v, "Example Tracker", "next", "Waits", func(a *core.QueueArgs) { a.BlockedBy = []string{open, shut, elsewhere, "ex-99"} })
+	want := `[{"id":"` + open + `","status":"open"},{"id":"` + shut + `","status":"closed"},{"id":"` + elsewhere + `","status":"open"},{"id":"ex-99","status":"missing"}]`
+	for _, a := range []core.QueueArgs{
+		{Action: "list", Project: "Example Tracker", Fields: []string{"id", "blocked_by"}},
+		{Action: "list", Project: "Example Tracker", Full: true},
+		{Action: "list", ID: waiting, Fields: []string{"id", "blocked_by"}},
+	} {
+		r := mustOK(t, core.Queue(v, a))
+		var got *jsonx.Obj
+		for _, o := range tk.Get(r, "items").([]*jsonx.Obj) {
+			if o.Str("id") == waiting {
+				got = o
+			}
+		}
+		if got == nil || !sameSet(tk.Get(got, "blocked_by"), open, shut, elsewhere, "ex-99") || jsonx.Compact(tk.Get(got, "blocked_by_status")) != want {
+			t.Fatal(jsonx.Compact(r))
+		}
+	}
+	// The lean default carries neither.
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker"}))
+	for _, o := range tk.Get(r, "items").([]*jsonx.Obj) {
+		if o.Has("blocked_by") || o.Has("blocked_by_status") {
+			t.Fatal(jsonx.Compact(r))
+		}
+	}
+}

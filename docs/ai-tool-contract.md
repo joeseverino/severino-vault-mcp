@@ -177,6 +177,13 @@ returns each text whole, and keeps the order the ids were given. An id no
 queue holds goes in `missing`, a list of ids, and the call stays ok; the
 other filters (`status`, `kind`, `owner`, `contains`, ...) still apply.
 
+A list whose items carry `blocked_by` (a list of ids) carries
+`blocked_by_status` beside it: one `{id, status}` per blocker, in the same
+order, its status wherever it is filed, or `missing` when no queue the tool
+reads holds it, so a closed blocker reads apart from an open
+one in the same call. It comes with `blocked_by` (the CLI's items, or
+`fields` naming `blocked_by`) and never in the MCP tool's lean default.
+
 `ready=true` keeps the open `next` and `follow-up` items whose blockers are
 all closed or dropped, and orders them by priority, `highest` first, an item
 with none between `medium` and `low` as Tasks sorts it, then in the order
@@ -354,7 +361,7 @@ tool's function against the labs vault and prints one line of compact JSON
 (`--pretty` indents it). It exits 0 when `ok` is true, 1 on a refused call
 (see [Failures](#failures)), 2 on a usage error (stderr). Pass a value that
 starts with a dash as `--flag=value`. Items carry `id, project, kind,
-status, owner, text, links`, plus `blocked_by, body, agent, origin, repos,
+status, owner, text, links`, plus `blocked_by, blocked_by_status, body, agent, origin, repos,
 base, owns, transcript, created, priority, resolution` when set, with
 `text` whole; `--fields` narrows them. The MCP tool's default `list` carries
 `id, kind, status, owner, text` and `priority` when set instead, a text over 300 characters cut to its first
