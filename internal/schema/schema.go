@@ -102,6 +102,20 @@ func (f Field) DocTypeError(docType string) string {
 	return fmt.Sprintf("%s only applies to doc_type %s, not %q", f.Name, pystr.Quoted(Sorted(f.DocTypes)), docType)
 }
 
+// MissingError is the one wording of a required field left out. An enum's
+// lists its choices (the task lifecycle's for a task), so the caller can fill
+// it without reading the profile.
+func (f Field) MissingError(name string, task bool) string {
+	choices := f.Choices
+	if task && len(f.TaskChoices) > 0 {
+		choices = f.TaskChoices
+	}
+	if len(choices) == 0 {
+		return "missing required field: " + name
+	}
+	return fmt.Sprintf("missing required field: %s, one of %s", name, pystr.Quoted(Sorted(choices)))
+}
+
 // Validate checks one value against the rule.
 func (f Field) Validate(name string, value any) []string { return f.check(name, value, false) }
 
@@ -109,7 +123,7 @@ func (f Field) Validate(name string, value any) []string { return f.check(name, 
 func (f Field) check(name string, value any, task bool) []string {
 	if missing(value) {
 		if f.Required {
-			return []string{"missing required field: " + name}
+			return []string{f.MissingError(name, task)}
 		}
 		return nil
 	}
@@ -425,6 +439,13 @@ func (p *Profile) Field(name string) (Field, bool) {
 	return Field{}, false
 }
 
+// MissingError is Field.MissingError for a field by name; a name the profile
+// does not declare has no choices to list.
+func (p *Profile) MissingError(name string, task bool) string {
+	f, _ := p.Field(name)
+	return f.MissingError(name, task)
+}
+
 // Problems checks one value of a declared field, in set_frontmatter's words;
 // nil when it is allowed or the field is not declared. task selects the task
 // lifecycle for status.
@@ -511,7 +532,7 @@ func (p *Profile) Check(fm *jsonx.Obj, rel string) []string {
 	var errs []string
 	for _, name := range p.RequiredFor(docType) {
 		if v, _ := fm.Get(name); missing(v) {
-			errs = append(errs, "missing required field: "+name)
+			errs = append(errs, p.MissingError(name, task))
 		}
 	}
 	for _, f := range p.Settable() {
@@ -574,7 +595,7 @@ func (p *Profile) CheckArchived(fm *jsonx.Obj, archive string) []string {
 	var errs []string
 	for _, name := range ArchiveRequiredFields {
 		if v, _ := fm.Get(name); missing(v) {
-			errs = append(errs, "missing required field: "+name)
+			errs = append(errs, p.MissingError(name, task))
 		}
 	}
 	for _, f := range p.Settable() {

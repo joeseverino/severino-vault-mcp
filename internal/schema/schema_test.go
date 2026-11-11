@@ -95,7 +95,7 @@ func TestAQueueNoteCarriesTheQueuePrefix(t *testing.T) {
 		t.Fatal(errs)
 	}
 	runbook := block("rb-example").Set("doc_type", "runbook")
-	if errs := Labs.Check(runbook, "03 Runbooks/Example.md"); !slices.Contains(errs, "missing required field: environment") {
+	if errs := Labs.Check(runbook, "03 Runbooks/Example.md"); !slices.ContainsFunc(errs, func(e string) bool { return strings.HasPrefix(e, "missing required field: environment") }) {
 		t.Fatal(errs)
 	}
 	errs := Labs.Check(block("note-example"), "01 Projects/Example/Queue.md")

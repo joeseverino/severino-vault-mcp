@@ -160,3 +160,27 @@ func TestCheckHonorsACustomProfile(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// A required enum left out names its choices, so the caller fills it without
+// reading the profile; a field with no choices names only itself.
+func TestAMissingEnumFieldNamesItsChoices(t *testing.T) {
+	errs := Labs.Check(jsonx.New("doc_id", "report-x", "title", "X", "doc_type", ReportDocType, "status", "active"), "Reports/X.md")
+	kind := ""
+	for _, e := range errs {
+		if strings.HasPrefix(e, "missing required field: "+ReportKindField) {
+			kind = e
+		}
+		if strings.HasPrefix(e, "missing required field: system") && strings.Contains(e, "one of") {
+			t.Errorf("a field without choices lists some: %s", e)
+		}
+	}
+	for _, k := range ReportKinds {
+		if !strings.Contains(kind, `"`+k+`"`) {
+			t.Errorf("missing kind's error leaves out %q: %q", k, kind)
+		}
+	}
+	status := Field{Required: true, Kind: KindEnum, Choices: []string{"active"}, TaskChoices: []string{"open", "done"}}
+	if e := status.MissingError("status", true); !strings.Contains(e, `"open"`) || strings.Contains(e, `"active"`) {
+		t.Errorf("a task's missing status names the doc lifecycle: %s", e)
+	}
+}
