@@ -65,7 +65,7 @@ func Done(status string) bool { return status == "closed" || status == "dropped"
 
 // LinkKeys are the typed links a hook can match an item by. Format writes the
 // body link and the kind and owner tags after the text, then agent, origin,
-// repos, the links, base, owns and resolution in this order, then id,
+// repos, the links, base, transcript and resolution in this order, then id,
 // dependsOn, created and priority.
 var LinkKeys = []string{"pr", "branch", "commit", "slug"}
 
@@ -80,8 +80,8 @@ const TokenRule = "one word without spaces, brackets, parentheses or a backslash
 // #owner/<owner>, which any other character would end.
 const OwnerRule = "one word of letters, digits, _ or -"
 
-// PathRule says what an owns entry may hold: a path inside the field's
-// brackets, in a comma list, so neither may appear in it.
+// PathRule says what a transcript may hold: a path inside the field's
+// brackets.
 const PathRule = "a path without a comma, brackets, a backslash or a line break"
 
 // BodyLinkRule says what a body link may name: an Obsidian link target.
@@ -116,7 +116,7 @@ var tasksKeys = []string{"start", "scheduled", "due", "completion", "cancelled",
 // Item is one queue line. Owner "" is unowned; Links holds only the keys
 // given. Created is the date the item was filed (YYYY-MM-DD) and Priority
 // one of Priorities, or "" for none. Base is the
-// branch its work lands on, Owns the paths its worker owns and Transcript
+// branch its work lands on and Transcript
 // the absolute path of the worker transcript holding its brief and report.
 // Origin is the repository the session that filed the item ran in;
 // Repos are the repositories one item's work spans. Resolution is set on a
@@ -134,7 +134,6 @@ type Item struct {
 	Agent, Origin                 string
 	Repos                         []string
 	Base                          string
-	Owns                          []string
 	Transcript                    string
 	Created                       string
 	Priority                      string
@@ -317,7 +316,7 @@ func ValidOwner(s string) bool { return ownerRe.MatchString(s) && s != Unowned }
 // ValidBodyLink reports whether s can stand as a body link's target.
 func ValidBodyLink(s string) bool { return linkRe.MatchString(s) && strings.TrimSpace(s) == s }
 
-// ValidPath reports whether s can stand in an owns list.
+// ValidPath reports whether s can stand as a transcript path.
 func ValidPath(s string) bool { return pathRe.MatchString(s) && strings.TrimSpace(s) == s }
 
 // ValidRepo reports whether s can stand in a comma list of repositories.
@@ -501,11 +500,6 @@ func (it Item) Validate() error {
 			return fmt.Errorf("repos %q must each be %s, without a comma or @", r, TokenRule)
 		}
 	}
-	for _, p := range it.Owns {
-		if !ValidPath(p) {
-			return fmt.Errorf("owns %q must each be %s", p, PathRule)
-		}
-	}
 	if it.Created != "" && !dateRe.MatchString(it.Created) {
 		return fmt.Errorf("created %q is not a YYYY-MM-DD date", it.Created)
 	}
@@ -513,7 +507,7 @@ func (it Item) Validate() error {
 		return err
 	}
 	for _, x := range it.Extra {
-		if f, ok := lastField(x); !ok || f.raw != x || f.key != "" && owned(f.key) || strings.HasPrefix(x, createdEmoji) {
+		if f, ok := lastField(x); !ok || f.raw != x || f.key != "" && (owned(f.key) || slices.Contains(retiredKeys, f.key)) || strings.HasPrefix(x, createdEmoji) {
 			return fmt.Errorf("extra field %q is not one inline field the queue does not own", x)
 		}
 	}
@@ -544,10 +538,16 @@ func OneLine(name, s string) error {
 	return nil
 }
 
+// retiredKeys are fields the queue once wrote and no longer models. Parse
+// reads and drops them, so a line that carries one still parses and the
+// item's next write leaves it out; an extra field may not use one, since
+// Parse would drop it and break Parse(Format(it)) == it.
+var retiredKeys = []string{"owns"}
+
 // owned reports whether the queue owns field key.
 func owned(key string) bool {
 	switch key {
-	case "agent", "origin", "repos", "base", "owns", "transcript", "body", "resolution", idKey, dependsOnKey, createdKey, priorityKey:
+	case "agent", "origin", "repos", "base", "transcript", "body", "resolution", idKey, dependsOnKey, createdKey, priorityKey:
 		return true
 	}
 	return slices.Contains(LinkKeys, key)
@@ -576,7 +576,6 @@ func Format(it Item) string {
 		field(k, it.Links[k])
 	}
 	field("base", it.Base)
-	field("owns", strings.Join(it.Owns, ","))
 	field("transcript", it.Transcript)
 	if it.BodyLink == "" {
 		field("body", it.Body)
@@ -637,6 +636,9 @@ func Parse(line string) (it Item, ok bool) {
 		if f.key == "" && strings.HasPrefix(f.raw, createdEmoji) {
 			f.key, f.value = createdKey, strings.TrimSpace(strings.TrimPrefix(f.raw, createdEmoji))
 		}
+		if !f.tag && slices.Contains(retiredKeys, f.key) {
+			continue
+		}
 		if f.key == "" || !f.tag && !owned(f.key) {
 			it.Extra = append(it.Extra, f.raw)
 			continue
@@ -658,8 +660,6 @@ func Parse(line string) (it Item, ok bool) {
 			it.Repos = SplitList(f.value)
 		case "base":
 			it.Base = f.value
-		case "owns":
-			it.Owns = SplitList(f.value)
 		case "transcript":
 			it.Transcript = f.value
 		case createdKey:

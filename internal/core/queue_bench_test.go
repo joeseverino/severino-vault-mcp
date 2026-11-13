@@ -34,7 +34,7 @@ func benchQueues(b *testing.B) string {
 			if n%4 == 0 {
 				body = " ([[" + name + "/Design|notes]])"
 			}
-			fields := fmt.Sprintf(" #queue/delegated #owner/worker  [agent:: a1b2c3d4e5f6a7b8c]  [origin:: example-tracker]  [branch:: pass/store]  [base:: next]  [owns:: internal/store/store.go,internal/store/store_test.go]  [id:: %s-%d]  [created:: 2026-10-22]", name, n)
+			fields := fmt.Sprintf(" #queue/delegated #owner/worker  [agent:: a1b2c3d4e5f6a7b8c]  [origin:: example-tracker]  [branch:: pass/store]  [base:: next]  [id:: %s-%d]  [created:: 2026-10-22]", name, n)
 			if n%2 == 0 {
 				fmt.Fprintf(&closed, "- [x] %s%s%s  [resolution:: landed on next as abc1234 (store: one interface)]\n", text, body, fields)
 			} else {

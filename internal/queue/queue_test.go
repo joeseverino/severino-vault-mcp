@@ -31,7 +31,7 @@ func TestEveryItemRoundTripsThroughItsLine(t *testing.T) {
 		{ID: "b-16", Kind: "next", Status: "open", Text: "#queue/next at the start, a #plain tag at the end #later"},
 		{ID: "b-17", Kind: "follow-up", Status: "open", Owner: "work_er-2", Text: "Owner with _ and -", Body: "project-x"},
 		{ID: "b-18", Kind: "delegated", Status: "open", Owner: "worker", Agent: "a1", Text: "Worker's piece", Created: "2026-10-22",
-			Base: "feat/store", Owns: []string{"internal/queue", "docs/Work Queue (draft).md"}, BlockedBy: []string{"b-17"},
+			Base: "feat/store", BlockedBy: []string{"b-17"},
 			Extra: []string{"[due:: 2026-11-01]"}},
 		{ID: "b-19", Kind: "next", Status: "closed", Text: "Filed and ticked", Created: "2026-10-01", Resolution: "done",
 			Extra: []string{"[completion:: 2026-10-22]"}},
@@ -141,18 +141,16 @@ func TestATranscriptPathRoundTrips(t *testing.T) {
 
 func TestTheCreatedDateIsTasksOwnField(t *testing.T) {
 	it := Item{ID: "hq-4", Kind: "next", Status: "open", Text: "Filed", BlockedBy: []string{"hq-1"}, Created: "2026-10-22",
-		Base: "main", Owns: []string{"a.go", "b/c.go"}}
-	if got := Format(it); got != "- [ ] Filed #queue/next  [base:: main]  [owns:: a.go,b/c.go]  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-22]" {
+		Base: "main"}
+	if got := Format(it); got != "- [ ] Filed #queue/next  [base:: main]  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-22]" {
 		t.Fatal(got)
 	}
-	typed, ok := Parse("- [ ] Filed #queue/next  [base:: main]  [owns:: a.go, b/c.go]  [id:: hq-4]  [dependsOn:: hq-1]  ➕ 2026-10-22")
+	typed, ok := Parse("- [ ] Filed #queue/next  [base:: main]  [id:: hq-4]  [dependsOn:: hq-1]  ➕ 2026-10-22")
 	if !ok || !reflect.DeepEqual(typed, it) {
 		t.Fatalf("%+v %v", typed, ok)
 	}
 	for _, bad := range []Item{
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Created: "22 Oct"},
-		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Owns: []string{"a,b"}},
-		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Owns: []string{"a]"}},
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Base: "two words"},
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Transcript: "relative/t.jsonl"},
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"➕ 2026-10-22"}},
@@ -163,6 +161,23 @@ func TestTheCreatedDateIsTasksOwnField(t *testing.T) {
 	}
 	if _, ok := Parse("- [ ] Twice #queue/next  [id:: hq-6]  [created:: 2026-10-22]  ➕ 2026-10-21"); ok {
 		t.Error("a line with two created dates parsed")
+	}
+}
+
+// A line written while the queue modeled owns still parses: the field is
+// read and dropped, never reaching the text or an extra field, and an extra
+// field may not carry the key, which Parse would drop.
+func TestARetiredOwnsFieldIsReadAndDropped(t *testing.T) {
+	want := Item{ID: "hq-4", Kind: "delegated", Status: "open", Owner: "worker", Text: "Build it", Base: "main", Created: "2026-10-22"}
+	got, ok := Parse("- [ ] Build it #queue/delegated #owner/worker  [base:: main]  [owns:: a,b]  [id:: hq-4]  [created:: 2026-10-22]")
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v %v", got, ok)
+	}
+	if again, ok := Parse(Format(got)); !ok || !reflect.DeepEqual(again, got) {
+		t.Fatalf("%+v %v", again, ok)
+	}
+	if bad := (Item{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"[owns:: a,b]"}}); bad.Validate() == nil {
+		t.Error("an extra owns field validated")
 	}
 }
 

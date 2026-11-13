@@ -173,7 +173,7 @@ closest project).
 
 - `queue(action="add", cwd=..., kind=..., text=...)` returns the item's id;
   never invent one. Every item records its `created` date; a worker's item
-  may carry `base` (the branch it lands on) and `owns` (its paths). Rank work
+  may carry `base` (the branch it lands on). Rank work
   with `priority` (`highest`, `high`, `medium`, `low`, `lowest`) on `add` or
   `set` (`""` removes it). A question you put to the user is an explicit
   `kind="decision"` add, closed with their answer as the resolution. An

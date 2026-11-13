@@ -75,8 +75,6 @@ type QueueArgs struct {
 	Base               *string
 	Transcript         *string
 	Priority           *string
-	Owns               []string // entries may themselves be comma lists
-	HasOwns            bool
 	Partial            bool
 	Status             string
 	Ready              bool
@@ -97,14 +95,14 @@ type QueueArgs struct {
 
 // QueueItemFields are the fields a queue item carries. owner is null when
 // nobody holds the item; links holds the typed links given; blocked_by,
-// body, agent, origin, repos, base, owns, transcript, created, priority
+// body, agent, origin, repos, base, transcript, created, priority
 // and resolution appear only when set. A list returning blocked_by puts
 // blocked_by_status beside it: each blocker's id and status, in order.
 var QueueItemFields = append(typed("id", tStr, "project", tStr, "kind", tStr, "status", tStr, "owner", tOptStr, "text", tStr),
 	Field{Name: "links", Type: "object", Inner: typed("pr", tStr, "branch", tStr, "commit", tStr, "slug", tStr)},
 	Field{Name: "blocked_by", Type: tList}, list("blocked_by_status", typed("id", tStr, "status", tStr)), Field{Name: "body", Type: tStr},
 	Field{Name: "agent", Type: tStr}, Field{Name: "origin", Type: tStr}, Field{Name: "repos", Type: tList},
-	Field{Name: "base", Type: tStr}, Field{Name: "owns", Type: tList}, Field{Name: "transcript", Type: tStr}, Field{Name: "created", Type: tStr}, Field{Name: "priority", Type: tStr}, Field{Name: "resolution", Type: tStr})
+	Field{Name: "base", Type: tStr}, Field{Name: "transcript", Type: tStr}, Field{Name: "created", Type: tStr}, Field{Name: "priority", Type: tStr}, Field{Name: "resolution", Type: tStr})
 
 var (
 	leanQueueItem = mustMask(QueueItemFields, "id", "kind", "status", "owner", "text", "priority")
@@ -951,9 +949,6 @@ func listedItemObj(it queue.Item, project string, blockerStatus func(string) str
 	if it.Base != "" {
 		o.Set("base", it.Base)
 	}
-	if len(it.Owns) > 0 {
-		o.Set("owns", slices.Clone(it.Owns))
-	}
 	if it.Transcript != "" {
 		o.Set("transcript", it.Transcript)
 	}
@@ -1024,11 +1019,6 @@ func checkInput(a QueueArgs) error {
 			return fmt.Errorf("transcript %q must be an absolute path, %s", t, queue.PathRule)
 		}
 	}
-	for _, o := range commaList(a.Owns) {
-		if !queue.ValidPath(o) {
-			return fmt.Errorf("owns %q must each be %s", o, queue.PathRule)
-		}
-	}
 	if o := originRepo(a.Origin); o != "" && !queue.ValidToken(o) {
 		return fmt.Errorf("origin %q must be a repository name, %s, or a working directory", o, queue.TokenRule)
 	}
@@ -1072,8 +1062,7 @@ func applyLinks(it *queue.Item, links map[string]string) {
 	}
 }
 
-// commaList flattens a list argument (repos, owns), whose entries may be
-// comma lists.
+// commaList flattens the repos argument, whose entries may be comma lists.
 func commaList(given []string) []string {
 	var out []string
 	for _, g := range given {
@@ -1173,7 +1162,7 @@ func (s *queueStore) add(a QueueArgs) *jsonx.Obj {
 		}
 		item = queue.Item{ID: nextID(b), Kind: a.Kind, Status: "open",
 			Text: pystr.Strip(*a.Text), BlockedBy: a.BlockedBy, Agent: a.Agent, Origin: originRepo(a.Origin),
-			Repos: commaList(a.Repos), Owns: commaList(a.Owns), Created: clock.TodayISO()}
+			Repos: commaList(a.Repos), Created: clock.TodayISO()}
 		if a.Base != nil {
 			item.Base = pystr.Strip(*a.Base)
 		}
@@ -1483,9 +1472,6 @@ func (s *queueStore) set(a QueueArgs) *jsonx.Obj {
 		}
 		if a.Priority != nil {
 			it.Priority = pystr.Strip(*a.Priority)
-		}
-		if a.HasOwns {
-			it.Owns = commaList(a.Owns)
 		}
 		if a.Status != "" {
 			if a.Status == "returned" && it.Kind != "delegated" {
@@ -1872,7 +1858,7 @@ func (s *queueStore) runSteps(steps []refileStep, again string) *jsonx.Obj {
 // take none: each would be lost, so it goes to set in a call of its own.
 func refileArgs(a QueueArgs, stray bool, strayNames string) *jsonx.Obj {
 	changes := a.Text != nil || a.Owner != nil || a.Body != nil || a.Links != nil || a.HasBlockedBy || a.HasRepos ||
-		a.Base != nil || a.Transcript != nil || a.Priority != nil || a.HasOwns || a.Kind != "" || a.Status != "" ||
+		a.Base != nil || a.Transcript != nil || a.Priority != nil || a.Kind != "" || a.Status != "" ||
 		a.Resolution != "" || a.Claim || a.Release || a.Partial || a.Items != nil || a.Agent != ""
 	switch {
 	case changes:

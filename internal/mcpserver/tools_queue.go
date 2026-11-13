@@ -40,7 +40,6 @@ func (h *handlers) queue() coreTool {
 		"repos", strList("add, set: the repos one worker's item spans."),
 		"base", optStr("add, set: the branch the item's work lands on (\"\" removes it on set)."),
 		"transcript", optStr("add, set: the absolute path of the worker transcript holding the item's brief and report (\"\" removes it on set)."),
-		"owns", strList("add, set: the paths the item's worker owns ([] clears them on set)."),
 		"priority", optStr("add, set: "+strings.Join(queue.Priorities, ", ")+" (\"\" removes it on set). list: only items with this priority (\"\" for none)."),
 		"status", optStr("set: open or returned. close: closed (default) or dropped. list: comma-separated statuses or all; default open,returned."),
 		"ready", boolean("list: only open next and follow-up items whose blocked_by are all closed or dropped, by priority "+
@@ -62,7 +61,7 @@ func (h *handlers) queue() coreTool {
 				"each queue is rewritten once, and each item gets its own entry in results, so a refused one leaves the rest closed."),
 		"fields", strList("list: item fields to return. Default: id, kind, status, owner, text, priority (and project, origin "+
 			"on include_origin), with a long text cut to its first clause or about 300 characters and ending in …; "+
-			"name text here, or list by id, for it whole. Also links (or links.pr), blocked_by (with blocked_by_status, each blocker's id and status), body, agent, repos, base, owns, transcript, created, resolution."),
+			"name text here, or list by id, for it whole. Also links (or links.pr), blocked_by (with blocked_by_status, each blocker's id and status), body, agent, repos, base, transcript, created, resolution."),
 	), nil)
 	return coreTool{"queue", descQueue, input, func(p *params) (*jsonx.Obj, error) {
 		v := h.vault(p)
@@ -105,7 +104,6 @@ func queueArgs(p *params) core.QueueArgs {
 	q.Repos, q.HasRepos = p.listGiven("repos")
 	q.Transcript = p.opt("transcript")
 	q.Priority = p.opt("priority")
-	q.Owns, q.HasOwns = p.listGiven("owns")
 	q.Fields = p.list("fields")
 	q.Links = queueLinks(p)
 	q.Items = queueItems(p)
@@ -192,9 +190,8 @@ Kinds: next, delegated (a worker holds it), decision (the user must
 answer), follow-up. Status: open, returned (delegated only), closed,
 dropped; a box ticked in Obsidian reads as closed. Each item carries the
 date it was filed (created); a worker's item may carry base (the branch
-it lands on), owns (the paths its worker owns) and transcript (the
-absolute path of the worker transcript holding its brief and report),
-and any item a priority (highest, high, medium, low, lowest).
+it lands on) and transcript (the absolute path of the worker
+transcript holding its brief and report), and any item a priority (highest, high, medium, low, lowest).
 
 Name the queue by project, repo or cwd (through the projects' index.md
 repos). A write from a repo no project lists is refused with the call that

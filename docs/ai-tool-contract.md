@@ -219,7 +219,7 @@ format) and Dataview read the note as it is. `internal/queue` holds the
 grammar and its tests; `Parse(Format(item)) == item`.
 
 ```
-- [<mark>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: <agent>]  [origin:: <repo>]  [repos:: <repo>,<repo>]  [pr:: ...]  [branch:: ...]  [commit:: ...]  [slug:: ...]  [base:: <branch>]  [owns:: <path>,<path>]  [transcript:: <absolute path>]  [resolution:: ...]  [id:: <id>]  [dependsOn:: <id>,<id>]  [created:: <YYYY-MM-DD>]  [priority:: <level>]
+- [<mark>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: <agent>]  [origin:: <repo>]  [repos:: <repo>,<repo>]  [pr:: ...]  [branch:: ...]  [commit:: ...]  [slug:: ...]  [base:: <branch>]  [transcript:: <absolute path>]  [resolution:: ...]  [id:: <id>]  [dependsOn:: <id>,<id>]  [created:: <YYYY-MM-DD>]  [priority:: <level>]
 ```
 
 | Status | Mark | Tasks type |
@@ -244,8 +244,8 @@ grammar and its tests; `Parse(Format(item)) == item`.
 - Fields appear only when set, in this order, two spaces apart. `agent`,
   `origin`, `base` and the links are one word without spaces, brackets,
   parentheses or a backslash; `repos` is a comma list of such words without
-  `@`; `owns` and `transcript` are paths without a comma, brackets, a
-  backslash or a line break, `transcript` absolute. `resolution` is one line
+  `@`; `transcript` is an absolute path without a comma, brackets, a
+  backslash or a line break. `resolution` is one line
   (only `]` and `\` take a backslash); a done item carries one once `close`
   records it, and an open item only as the `repo@sha` landings of its
   `repos`.
@@ -260,7 +260,9 @@ grammar and its tests; `Parse(Format(item)) == item`.
 - A field the queue does not own (Tasks' `[completion:: …]` or `✅ …` on a
   box ticked in Obsidian, say) is kept as written. A ticked item is closed
   without a resolution until `close` records one and files it under
-  `## Closed`. A closed or dropped item is not reopened: `set` with a status
+  `## Closed`. A retired field the queue no longer models (`[owns:: …]`)
+  is read and dropped: the line still parses, and the item's next write
+  leaves the field out. A closed or dropped item is not reopened: `set` with a status
   or a claim refuses it and names `add` for the work as a new item. `set` with
   `resolution` alone corrects a closed or dropped item's resolution in place;
   with a status, claim, release, agent or kind it is refused, and on an open
@@ -367,7 +369,7 @@ tool's function against the labs vault and prints one line of compact JSON
 (see [Failures](#failures)), 2 on a usage error (stderr). Pass a value that
 starts with a dash as `--flag=value`. Items carry `id, project, kind,
 status, owner, text, links`, plus `blocked_by, blocked_by_status, body, agent, origin, repos,
-base, owns, transcript, created, priority, resolution` when set, with
+base, transcript, created, priority, resolution` when set, with
 `text` whole; `--fields` narrows them. The MCP tool's default `list` carries
 `id, kind, status, owner, text` and `priority` when set instead, a text over 300 characters cut to its first
 `; ` clause (when it runs 100 to 300) or its words up to 300 and ending in `…`; `fields` naming

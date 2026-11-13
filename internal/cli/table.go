@@ -266,7 +266,6 @@ func init() {
 				{Name: "--repos", Help: "add, set: the repos one worker's item spans (comma-separated or several values).", TakesValue: true, Multi: true},
 				{Name: "--transcript", Help: "add, set: the absolute path of the worker transcript holding the item's brief and report ('' removes it on set).", TakesValue: true},
 				{Name: "--base", Help: "add, set: the branch the item's work lands on ('' removes it on set).", TakesValue: true},
-				{Name: "--owns", Help: "add, set: the paths the item's worker owns (comma-separated or several values; '' clears them on set).", TakesValue: true, Multi: true},
 				{Name: "--priority", Help: "add, set: one of " + strings.Join(queue.Priorities, ", ") + " ('' removes it on set). list: the items with this priority ('' for none).", TakesValue: true},
 				{Name: "--status", Help: "set: open or returned. close: closed (default) or dropped. list: comma-separated statuses or all (default open,returned).", TakesValue: true},
 				{Name: "--ready", Help: "list: open next and follow-up items whose blockers are all closed or dropped, by priority (none between medium and low), then in the order filed."},
@@ -281,7 +280,7 @@ func init() {
 				{Name: "--items", Help: "close: several items in one call instead of an id, each <id>=<resolution> (a bare <id> takes --resolution); " +
 					"--status applies to all. Each queue is rewritten once; results holds one entry per item, so a refused one leaves the rest closed.",
 					TakesValue: true, Multi: true, Metavar: "ID=RESOLUTION"},
-				fieldsArg("list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, owns, transcript, created, priority, resolution); omit for every field."),
+				fieldsArg("list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, transcript, created, priority, resolution); omit for every field."),
 				pretty(prettyHelp),
 			},
 			Run: runQueue},

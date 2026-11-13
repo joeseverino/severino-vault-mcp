@@ -110,8 +110,6 @@ func TestTouchingAHeldItemWarnsWhoHoldsIt(t *testing.T) {
 	}
 }
 
-// Every new item carries the date it was filed; a worker's item carries the
-// branch its work lands on and the paths it owns, and list returns them.
 func TestAnItemCarriesItsTranscriptPath(t *testing.T) {
 	root, v := queueVault(t)
 	path := "/Users/example/.claude/projects/p/agent-a1.jsonl"
@@ -132,30 +130,25 @@ func TestAnItemCarriesItsTranscriptPath(t *testing.T) {
 	}
 }
 
-func TestAnItemCarriesItsCreatedDateBaseAndOwns(t *testing.T) {
+// Every new item carries the date it was filed; a worker's item carries the
+// branch its work lands on, and list returns them.
+func TestAnItemCarriesItsCreatedDateAndBase(t *testing.T) {
 	root, v := queueVault(t)
-	id := add(t, v, "Example Tracker", "delegated", "Build it", func(a *core.QueueArgs) {
-		a.Agent, a.Base, a.Owns = "a1", new("feat/store"), []string{"internal/queue,docs/Work Queue.md", "internal/core"}
-	})
+	id := add(t, v, "Example Tracker", "delegated", "Build it", func(a *core.QueueArgs) { a.Agent, a.Base = "a1", new("feat/store") })
 	if note := tk.Read(t, filepath.Join(root, trackerQueue)); !strings.Contains(note,
-		"[base:: feat/store]  [owns:: internal/queue,docs/Work Queue.md,internal/core]  [id:: "+id+"]"+filed+"\n") {
+		"[base:: feat/store]  [id:: "+id+"]"+filed+"\n") {
 		t.Fatal(note)
 	}
-	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Agent: "a1", Fields: []string{"id", "created", "base", "owns"}}))
-	if got := jsonx.Compact(tk.Get(r, "items")); got != `[{"id":"`+id+`","base":"feat/store","owns":["internal/queue","docs/Work Queue.md","internal/core"],"created":"2026-10-22"}]` {
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Agent: "a1", Fields: []string{"id", "created", "base"}}))
+	if got := jsonx.Compact(tk.Get(r, "items")); got != `[{"id":"`+id+`","base":"feat/store","created":"2026-10-22"}]` {
 		t.Fatal(got)
 	}
-	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: id, Base: new(""), Owns: []string{"internal/cli"}, HasOwns: true}))
-	if tk.Has(r, "item.base") || jsonx.Compact(tk.Get(r, "item.owns")) != `["internal/cli"]` || tk.Get(r, "item.created") != "2026-10-22" {
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: id, Base: new("")}))
+	if tk.Has(r, "item.base") || tk.Get(r, "item.created") != "2026-10-22" {
 		t.Fatal(jsonx.Compact(r))
 	}
-	for _, a := range []core.QueueArgs{
-		{Action: "set", ID: id, Owns: []string{"a]b"}, HasOwns: true},
-		{Action: "set", ID: id, Base: new("two words")},
-	} {
-		if r := core.Queue(v, a); r.Bool("ok") || !r.Has("next_steps") {
-			t.Errorf("%+v: %s", a, jsonx.Compact(r))
-		}
+	if r := core.Queue(v, core.QueueArgs{Action: "set", ID: id, Base: new("two words")}); r.Bool("ok") || !r.Has("next_steps") {
+		t.Error(jsonx.Compact(r))
 	}
 }
 
@@ -337,6 +330,28 @@ func TestAMergeAcrossQueuesDropsTheTargetsWaitOnTheDuplicate(t *testing.T) {
 	}
 }
 
+// A queue line that still carries the retired owns field lists without it,
+// and the item's next write leaves it out.
+func TestARetiredOwnsFieldLeavesTheLineOnItsNextWrite(t *testing.T) {
+	root, v := queueVault(t)
+	id := add(t, v, "Example Tracker", "delegated", "Build it", func(a *core.QueueArgs) { a.Agent = "a1" })
+	path := filepath.Join(root, trackerQueue)
+	note := tk.Read(t, path)
+	marked := strings.Replace(note, "  [id:: "+id+"]", "  [owns:: a,b]  [id:: "+id+"]", 1)
+	if marked == note {
+		t.Fatal(note)
+	}
+	tk.Write(t, path, marked)
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Agent: "a1", Fields: []string{"id", "text", "agent"}}))
+	if got := jsonx.Compact(tk.Get(r, "items")); got != `[{"id":"`+id+`","text":"Build it","agent":"a1"}]` {
+		t.Fatal(got)
+	}
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: id, Priority: new("high")}))
+	if after := tk.Read(t, path); strings.Contains(after, "owns") || !strings.Contains(after, "[priority:: high]") {
+		t.Fatal(after)
+	}
+}
+
 // A move refiles the item in another project's queue with every field,
 // under that queue's next id, closes the old item "moved to <new id>", and
 // points every dependent at the new id.
@@ -345,7 +360,7 @@ func TestAMoveRefilesTheItemWithEveryFieldUnderTheTargetsNextID(t *testing.T) {
 	add(t, v, "example-site", "next", "Already there")
 	from := add(t, v, "Example Tracker", "delegated", "Refile me", func(a *core.QueueArgs) {
 		a.Owner, a.Agent, a.Origin, a.Links = new("worker"), "a1", "example-tracker", map[string]string{"branch": "pass/x", "pr": "7"}
-		a.BlockedBy, a.Repos, a.Base, a.Owns = []string{"example-site-1"}, []string{"example-site"}, new("next"), []string{"src/a.go"}
+		a.BlockedBy, a.Repos, a.Base = []string{"example-site-1"}, []string{"example-site"}, new("next")
 		a.Transcript, a.Priority = new("/var/agents/a1.jsonl"), new("highest")
 	})
 	dep := add(t, v, "Example Tracker", "next", "Waits on it", func(a *core.QueueArgs) { a.BlockedBy = []string{from} })

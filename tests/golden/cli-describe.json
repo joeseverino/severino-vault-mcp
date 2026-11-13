@@ -1207,16 +1207,6 @@
           "takes_value": true
         },
         {
-          "name": "--owns",
-          "positional": false,
-          "required": false,
-          "help": "add, set: the paths the item's worker owns (comma-separated or several values; '' clears them on set).",
-          "flags": [
-            "--owns"
-          ],
-          "takes_value": true
-        },
-        {
           "name": "--priority",
           "positional": false,
           "required": false,
@@ -1331,7 +1321,7 @@
           "name": "--fields",
           "positional": false,
           "required": false,
-          "help": "list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, owns, transcript, created, priority, resolution); omit for every field.",
+          "help": "list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, transcript, created, priority, resolution); omit for every field.",
           "flags": [
             "--fields"
           ],

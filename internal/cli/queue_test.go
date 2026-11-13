@@ -35,13 +35,13 @@ func TestAHookTracksAWorkerThroughTheCLI(t *testing.T) {
 
 	exit, out, _ := run(t, root, "", "queue", "add", "--cwd", worktree, "--kind", "delegated", "--agent", "a1",
 		"--text=-dash-led goal: build the store", "--branch", "pass/store", "--owner", "worker", "--origin", "example-launcher",
-		"--base", "main", "--owns", "internal/store,docs/store.md", "cmd/store")
+		"--base", "main")
 	r := decode(t, out)
 	if exit != 0 || r.Str("id") != "ex-1" || r.Str("project") != "Example Tracker" || tk.Get(r, "item.links.branch") != "pass/store" ||
-		tk.Get(r, "item.base") != "main" || jsonx.Compact(tk.Get(r, "item.owns")) != `["internal/store","docs/store.md","cmd/store"]` || !tk.Has(r, "item.created") {
+		tk.Get(r, "item.base") != "main" || !tk.Has(r, "item.created") {
 		t.Fatal(exit, out)
 	}
-	if exit, out, _ = run(t, root, "", "queue", "set", "ex-1", "--agent", "a1", "--owns="); exit != 0 || tk.Has(decode(t, out), "item.owns") {
+	if exit, out, _ = run(t, root, "", "queue", "set", "ex-1", "--agent", "a1", "--base="); exit != 0 || tk.Has(decode(t, out), "item.base") {
 		t.Fatal(exit, out)
 	}
 	launcher := filepath.Join(code, "example-launcher")
