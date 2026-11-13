@@ -262,10 +262,12 @@ func (s *queueStore) cache(d queueDoc, err error) queueDoc {
 // readable reports whether d's items can be read here.
 func (d queueDoc) readable() bool { return d.exists && !d.restricted }
 
-// locate is the queue that holds item id. An id never changes once issued,
-// and a project's queue_prefix can change after it issued some, so the item
-// is found where it is: the queues whose prefix matches are read first, then
-// the rest.
+// locate is the queue that holds item id, and the item as its line reads:
+// its body link is resolved only by a caller that reads the body
+// (s.resolved), since that builds the vault index. An id never changes once
+// issued, and a project's queue_prefix can change after it issued some, so
+// the item is found where it is: the queues whose prefix matches are read
+// first, then the rest.
 func (s *queueStore) locate(id string) (queueProject, queue.Item, *jsonx.Obj) {
 	prefix, _, _ := queue.SplitID(id)
 	ordered, hits, item := s.holders(id)
@@ -291,8 +293,8 @@ func (s *queueStore) locate(id string) (queueProject, queue.Item, *jsonx.Obj) {
 }
 
 // holders are the readable queues that hold item id, and the item as the
-// first holds it. ordered is every queue, those whose prefix matches id's
-// first.
+// first holds it, its body link unresolved. ordered is every queue, those
+// whose prefix matches id's first.
 func (s *queueStore) holders(id string) (ordered, hits []queueProject, item queue.Item) {
 	prefix, _, _ := queue.SplitID(id)
 	ordered = slices.Clone(s.projects)
@@ -306,7 +308,7 @@ func (s *queueStore) holders(id string) (ordered, hits []queueProject, item queu
 		}
 		if i := d.body.find(id); i >= 0 {
 			if len(hits) == 0 {
-				item = d.body.item(i)
+				item = d.body.items[i].parsed
 			}
 			hits = append(hits, p)
 		}
@@ -666,6 +668,13 @@ func (l *noteLinks) name(docID string) string {
 	}
 	l.build()
 	return l.names[docID]
+}
+
+// resolved is it with its body resolved from its link, or its link from its
+// body.
+func (s *queueStore) resolved(it queue.Item) queue.Item {
+	s.links.resolve(&it)
+	return it
 }
 
 // resolve fills it's body from its link, or its link from its body, so a
@@ -2067,6 +2076,7 @@ func (s *queueStore) merge(a QueueArgs) *jsonx.Obj {
 	if f != nil {
 		return f
 	}
+	src, dst = s.resolved(src), s.resolved(dst)
 	resolution := "merged into " + into
 	if queue.Done(src.Status) && src.Resolution == resolution && dst.ID != "" {
 		return refiled(tp, dst, "merged", from, sp, resolution, nil, nil, "").Set("no_op", true)
@@ -2189,6 +2199,7 @@ func (s *queueStore) move(a QueueArgs) *jsonx.Obj {
 	if f != nil {
 		return f
 	}
+	src = s.resolved(src)
 	tp, _, f := s.resolve(a)
 	if f != nil {
 		return f
@@ -2199,7 +2210,7 @@ func (s *queueStore) move(a QueueArgs) *jsonx.Obj {
 	const movedTo = "moved to "
 	if was, ok := strings.CutPrefix(src.Resolution, movedTo); ok && queue.Done(src.Status) {
 		if p, it, f := s.locate(was); f == nil && it.ID != "" && p.name == tp.name {
-			return refiled(tp, it, "moved", from, sp, src.Resolution, nil, nil, "").Set("no_op", true)
+			return refiled(tp, s.resolved(it), "moved", from, sp, src.Resolution, nil, nil, "").Set("no_op", true)
 		}
 	}
 	if f := s.refilable(sp, src, from); f != nil {
@@ -2519,8 +2530,7 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			origins = targets[0].repos
 		}
 	}
-	_, wantsBody := m["body"]
-	wantsBody = wantsBody || m == nil
+	wantsBody := m.keeps("body")
 	var matched queueMatches
 	for _, p := range scan {
 		home := slices.ContainsFunc(targets, func(q queueProject) bool { return q.name == p.name })
@@ -2535,14 +2545,15 @@ func (s *queueStore) list(a QueueArgs) *jsonx.Obj {
 			unparsed += len(d.body.unparsed)
 		}
 		for i := range d.body.items {
-			// Only body reads the resolved link, which builds the vault
-			// index; every other field is on the line.
+			// The filters read only fields on the line. Only body reads the
+			// resolved link, which builds the vault index, so it is resolved
+			// for a kept item alone.
 			it := d.body.items[i].parsed
-			if wantsBody {
-				it = d.body.item(i)
-			}
 			if !home && (it.Kind != "delegated" || !slices.ContainsFunc(origins, func(o string) bool { return strings.EqualFold(o, it.Origin) })) || !keep(it) {
 				continue
+			}
+			if wantsBody {
+				it = d.body.item(i)
 			}
 			o := listedItemObj(it, p.name, withBlockers)
 			if m != nil && a.Fields == nil {
@@ -2601,9 +2612,13 @@ func (s *queueStore) listIDs(a QueueArgs, m mask, keep func(queue.Item) bool, wi
 			missing = append(missing, id)
 			continue
 		}
-		if keep(it) {
-			matched.add(it, listedItemObj(it, p.name, withBlockers))
+		if !keep(it) {
+			continue
 		}
+		if m.keeps("body") {
+			it = s.resolved(it)
+		}
+		matched.add(it, listedItemObj(it, p.name, withBlockers))
 	}
 	out := jsonx.New("ok", true)
 	matched.into(out, a.Limit, m)

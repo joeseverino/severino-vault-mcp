@@ -200,6 +200,13 @@ func mustMask(shape []Field, fields ...string) mask {
 	return m
 }
 
+// keeps reports whether a result cut to m holds the top-level field name:
+// a nil mask keeps every field.
+func (m mask) keeps(name string) bool {
+	_, ok := m[name]
+	return m == nil || ok
+}
+
 // with is m plus names kept whole whatever the caller asked for.
 func (m mask) with(always ...string) mask {
 	out := make(mask, len(m)+len(always))
