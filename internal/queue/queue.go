@@ -265,16 +265,28 @@ func ItemShaped(line string) bool {
 	return rest == "]" || strings.HasPrefix(rest, "] ")
 }
 
-// rawIDRe is an id written as a field, whatever surrounds it: [id:: x],
-// (id:: x), or the Tasks emoji form 🆔 x.
-var rawIDRe = regexp.MustCompile(`(?:[\[(]\s*id\s*::\s*|🆔\s*)([a-z0-9]+(?:-[a-z0-9]+)*-[0-9]+)`)
+// RawIDPattern is an id written as a field, whatever surrounds it:
+// [id:: x], (id:: x), or the Tasks emoji form 🆔 x; the id is group 1.
+const RawIDPattern = `(?:[\[(]\s*id\s*::\s*|🆔\s*)([a-z0-9]+(?:-[a-z0-9]+)*-[0-9]+)`
+
+// rawIDAt is RawIDPattern anchored where a match may start.
+var rawIDAt = regexp.MustCompile(`^` + RawIDPattern)
 
 // IDsIn are the ids text writes as an id field, in order, read from the
-// text alone so a line no grammar parses still counts.
+// text alone so a line no grammar parses still counts. They are the matches
+// of RawIDPattern; a match starts only at [, ( or the emoji's first byte, so
+// only those bytes are tried, which an unanchored search of a whole queue
+// note would try at every byte.
 func IDsIn(text string) []string {
 	var out []string
-	for _, m := range rawIDRe.FindAllStringSubmatch(text, -1) {
-		out = append(out, m[1])
+	for s := 0; s < len(text); s++ {
+		if c := text[s]; c != '[' && c != '(' && c != "🆔"[0] {
+			continue
+		}
+		if m := rawIDAt.FindStringSubmatchIndex(text[s:]); m != nil {
+			out = append(out, text[s+m[2]:s+m[3]])
+			s += m[1] - 1
+		}
 	}
 	return out
 }

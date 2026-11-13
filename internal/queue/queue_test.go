@@ -485,3 +485,22 @@ func FuzzTailScansMatchTheGrammarsPatterns(f *testing.F) {
 		}
 	})
 }
+
+// IDsIn finds exactly the matches an unanchored search for RawIDPattern
+// finds, in order.
+func FuzzIDsInMatchesThePattern(f *testing.F) {
+	re := regexp.MustCompile(RawIDPattern)
+	for _, s := range []string{"", "[id:: ex-1]", "(id::ex-2) [id :: ex-3]", "🆔 ex-4 🆔ex-5", "[[id:: ex-6]", "[id:: [id:: ex-7]",
+		"[id:: hq-12-ab]", "[id:: a--1]", "x [ id ::\tex-8-9]", "🆔 🆔 ex-9", "\xf0[id:: ex-10]", "[id:: ex-]", "[id::ex-1[id::ex-2]"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		var want []string
+		for _, m := range re.FindAllStringSubmatch(s, -1) {
+			want = append(want, m[1])
+		}
+		if got := IDsIn(s); !reflect.DeepEqual(got, want) {
+			t.Errorf("IDsIn(%q) = %q, want %q", s, got, want)
+		}
+	})
+}
