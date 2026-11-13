@@ -115,7 +115,7 @@ func qcall(args ...any) string { return Call("queue", args...) }
 
 // Queue runs one queue action against v.
 func Queue(v *Vault, a QueueArgs) *jsonx.Obj {
-	if f := v.unlisted(); f != nil {
+	if f := v.Unreadable(); f != nil {
 		return f
 	}
 	if v.Profile == nil {

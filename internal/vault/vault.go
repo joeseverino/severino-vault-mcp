@@ -379,6 +379,7 @@ type Loader struct {
 	// when it last matched the vault.
 	signature string
 	checkedAt time.Time
+	builds    int // index builds so far, which a test reads to hold a call to the builds it needs
 }
 
 // NewLoader returns a loader for cfg.
@@ -401,6 +402,7 @@ func (l *Loader) Index(force bool) *Index {
 	if force || l.index == nil || l.index.Err != nil || sig != l.signature {
 		l.index = l.build()
 		l.signature = sig
+		l.builds++
 	}
 	l.checkedAt = now
 	return l.index
@@ -429,9 +431,21 @@ func (l *Loader) vaultSignature() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Err is why the vault cannot be read, or nil: what Index.Err holds for the
-// current index.
-func (l *Loader) Err() error { return l.Index(false).Err }
+// Invalidate drops the cached index after a write, so the next Index call
+// builds one that holds the write. A process that reads no index after its
+// write builds none.
+func (l *Loader) Invalidate() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.index = nil
+}
+
+// Builds is how many indexes this loader has built.
+func (l *Loader) Builds() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.builds
+}
 
 // Readable is the first error reading the vault root or an indexed folder
 // under it, or nil. A configured folder that does not exist is a vault

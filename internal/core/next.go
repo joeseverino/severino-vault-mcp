@@ -39,8 +39,10 @@ func Call(tool string, args ...any) string {
 
 // Unreadable is the failure for a vault this process cannot read, or nil. An
 // index built over an unreadable vault is empty, which would read as "no such
-// doc"; every tool that loads the index returns this instead.
-func Unreadable(name string, l *vault.Loader) *jsonx.Obj { return unreadable(name, l, l.Err()) }
+// doc"; every tool that loads the index returns this instead. It runs the
+// check an index build makes first, without the build, which a call that
+// never reads the index does not pay for.
+func Unreadable(name string, l *vault.Loader) *jsonx.Obj { return unreadable(name, l, l.Readable()) }
 
 func unreadable(name string, l *vault.Loader, err error) *jsonx.Obj {
 	if err == nil {
@@ -83,10 +85,6 @@ func launchingApp() string {
 
 // Unreadable is the package-level Unreadable for v.
 func (v *Vault) Unreadable() *jsonx.Obj { return Unreadable(v.Name, v.Loader) }
-
-// unlisted is Unreadable for a tool that may never need the index: the same
-// failure, from the check an index build makes first, without the build.
-func (v *Vault) unlisted() *jsonx.Obj { return unreadable(v.Name, v.Loader, v.Loader.Readable()) }
 
 // steer sets o's next_steps.
 func steer(o *jsonx.Obj, steps ...string) *jsonx.Obj {

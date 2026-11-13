@@ -224,7 +224,8 @@ func TestLoaderIsSafeForConcurrentUse(t *testing.T) {
 			if idx := l.Index(i%2 == 0); len(idx.Docs) == 0 {
 				t.Error("empty index")
 			}
-			_ = l.Err()
+			l.Invalidate()
+			_ = l.Builds()
 		})
 	}
 	wg.Wait()

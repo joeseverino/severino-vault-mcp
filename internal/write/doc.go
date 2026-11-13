@@ -131,7 +131,7 @@ func createDoc(l *vault.Loader, relativePath, body string, c Changes, p *schema.
 		}
 		return jsonx.Fail("write failed: " + err.Error())
 	}
-	l.Index(true)
+	l.Invalidate()
 	return jsonx.New("ok", true, "doc_id", c.Str("doc_id"), "relative_path", rel, "wrote_bytes", len(text))
 }
 
@@ -318,7 +318,7 @@ func editBody(l *vault.Loader, relativePath string, p *schema.Profile, edit rawE
 		return out.Set("no_op", true).Set("wrote_bytes", 0)
 	}
 	if reindex {
-		l.Index(true)
+		l.Invalidate()
 	}
 	return out.Set("wrote_bytes", size)
 }

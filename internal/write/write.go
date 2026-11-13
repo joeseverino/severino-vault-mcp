@@ -270,7 +270,7 @@ func SetFrontmatter(l *vault.Loader, relativePath string, c Changes, p *schema.P
 		return writeFailed(err)
 	}
 	if wrote {
-		l.Index(true)
+		l.Invalidate()
 	}
 	return out
 }
