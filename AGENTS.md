@@ -38,7 +38,9 @@ TOML parser; nothing else.
   argument, result key or CLI argument is one of its synonyms:
   `TestOneNamePerConcept`; `sections.SplitResolution` and `sections.Resolve`
   read and write a log entry's resolution at its last mark:
-  `TestOneResolutionMark`).
+  `TestOneResolutionMark`; `core.lineParses` parses a queue line once per
+  call, so internal/core never changes a queue item's map or slice in
+  place: `TestParsedItemsAreNeverChangedInPlace`).
 
 ## Shape
 

@@ -173,6 +173,7 @@ type queueStore struct {
 	projects []queueProject      // by folder name, the backlog last
 	docs     map[string]queueDoc // reads, by project name, for this call
 	links    *noteLinks
+	parses   lineParses
 }
 
 func openQueues(v *Vault) (*queueStore, error) {
@@ -180,7 +181,7 @@ func openQueues(v *Vault) (*queueStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &queueStore{v: v, root: root, docs: map[string]queueDoc{},
+	s := &queueStore{v: v, root: root, docs: map[string]queueDoc{}, parses: lineParses{},
 		links: newNoteLinks(func() *vault.Index { return v.Loader.Index(false) })}
 	for _, name := range vault.ProjectFolders(v.Config.VaultPath) {
 		// The root check keeps a folder whose symlink leaves the vault out.
@@ -577,6 +578,7 @@ type queueBody struct {
 	items    []bodyItem
 	unparsed []int // line indexes that start "- [" and do not parse
 	links    *noteLinks
+	parses   lineParses
 	// issued is the n the note's last_id records under its project's
 	// prefix, set by change.
 	issued int
@@ -591,8 +593,30 @@ type bodyItem struct {
 	resolved bool
 }
 
-func parseBody(body string, links *noteLinks) *queueBody {
-	b := &queueBody{Body: sections.NewBody(body), links: links}
+// lineParses are the lines that start "- [" a call has parsed, by their
+// text: a queue is read several times in a call and re-scanned after each
+// edit, and each scan parses only the lines it has not seen.
+type lineParses map[string]lineParse
+
+type lineParse struct {
+	it queue.Item
+	ok bool
+}
+
+// parse is queue.Parse(line), parsed once per call. Its item's maps and
+// slices are shared by every read of the line, so a change builds new ones
+// (applyLinks, rewriteDeps).
+func (m lineParses) parse(line string) (queue.Item, bool) {
+	p, seen := m[line]
+	if !seen {
+		p.it, p.ok = queue.Parse(line)
+		m[line] = p
+	}
+	return p.it, p.ok
+}
+
+func (s *queueStore) parseBody(body string) *queueBody {
+	b := &queueBody{Body: sections.NewBody(body), links: s.links, parses: s.parses}
 	b.scan()
 	return b
 }
@@ -614,7 +638,7 @@ func (b *queueBody) scan() {
 		if !strings.HasPrefix(l, "- [") {
 			continue
 		}
-		if it, ok := queue.Parse(l); ok {
+		if it, ok := b.parses.parse(l); ok {
 			b.items = append(b.items, bodyItem{at: i, parsed: it})
 		} else {
 			b.unparsed = append(b.unparsed, i)
@@ -800,7 +824,7 @@ func (s *queueStore) read(p queueProject) (queueDoc, error) {
 
 // doc is p's queue from its note as read, or the read's error.
 func (s *queueStore) doc(p queueProject, note frontmatter.Note, err error) (queueDoc, error) {
-	d := queueDoc{p: p, body: parseBody("", s.links)}
+	d := queueDoc{p: p, body: s.parseBody("")}
 	if os.IsNotExist(err) {
 		return d, nil
 	}
@@ -813,7 +837,7 @@ func (s *queueStore) doc(p queueProject, note frontmatter.Note, err error) (queu
 		sens, _ := note.FM.Get("sensitivity")
 		d.restricted = !gate.Releasable(gate.Parse(pystr.Str(sens)))
 	}
-	d.body = parseBody(note.Text[note.Offset:], s.links)
+	d.body = s.parseBody(note.Text[note.Offset:])
 	return d, nil
 }
 
@@ -843,7 +867,7 @@ func (s *queueStore) readWritable(p queueProject) (queueDoc, *jsonx.Obj) {
 // same write.
 func (s *queueStore) change(p queueProject, edit func(b *queueBody) *jsonx.Obj) *jsonx.Obj {
 	out := write.EditNoteUnindexed(s.v.Loader, p.rel(), s.v.Profile, func(fm *jsonx.Obj, body, _ string) (string, []write.HeadField, *jsonx.Obj) {
-		b := parseBody(body, s.links)
+		b := s.parseBody(body)
 		b.issued = issuedUnder(fm.Text(schema.QueueLastIDField), p.prefix)
 		if f := b.writable(p.rel()); f != nil {
 			return "", nil, f
