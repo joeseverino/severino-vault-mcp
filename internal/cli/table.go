@@ -294,10 +294,9 @@ func init() {
 			},
 			Run: runHQManifest},
 		{Name: "brief", Effect: "read",
-			Summary: "Doc-side vault state in one payload: recent changes, docs overdue for review, and inbox backlog. The vault leg of the `brief` shell tool.",
+			Summary: "Doc-side vault state in one payload: recent changes and inbox backlog. The vault leg of the `brief` shell tool.",
 			Args: []Arg{
 				{Name: "--days", Help: "Recent-changes look-back window in days (default 7).", TakesValue: true, Int: true, Default: "7"},
-				{Name: "--review-after", Help: "Flag docs whose last_reviewed is older than N days (default 180).", TakesValue: true, Int: true, Default: "180"},
 				{Name: "--limit", Help: "Max recent commits to return (default 15).", TakesValue: true, Int: true, Default: "15"},
 				pretty("Indent the JSON output."),
 			},

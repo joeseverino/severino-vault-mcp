@@ -1375,7 +1375,7 @@
     },
     {
       "name": "brief",
-      "summary": "Doc-side vault state in one payload: recent changes, docs overdue for review, and inbox backlog. The vault leg of the `brief` shell tool.",
+      "summary": "Doc-side vault state in one payload: recent changes and inbox backlog. The vault leg of the `brief` shell tool.",
       "args": [
         {
           "name": "--days",
@@ -1384,16 +1384,6 @@
           "help": "Recent-changes look-back window in days (default 7).",
           "flags": [
             "--days"
-          ],
-          "takes_value": true
-        },
-        {
-          "name": "--review-after",
-          "positional": false,
-          "required": false,
-          "help": "Flag docs whose last_reviewed is older than N days (default 180).",
-          "flags": [
-            "--review-after"
           ],
           "takes_value": true
         },

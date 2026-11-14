@@ -692,7 +692,7 @@ func runHQManifest(c *Ctx, p Parsed) int {
 
 func runBrief(c *Ctx, p Parsed) int {
 	return c.readLabs(p, func(l *vault.Loader) *jsonx.Obj {
-		return brief.Vault(l, p.Int("days"), p.Int("review_after"), p.Int("limit"))
+		return brief.Vault(l, p.Int("days"), p.Int("limit"))
 	})
 }
 
