@@ -8,19 +8,15 @@ TOML parser; nothing else.
 
 ## Principles
 
-- Use what exists before building: a platform built-in (Claude Code, MCP, Go's
-  standard library, mise), a proven tool, or a primitive already in this repo.
-  Build only what nothing proven does, and say what was checked.
 - Prefer an open standard over a house format wherever one fits: MCP, JSON
   Schema, AIP-161 field masks, Agent Skills, Obsidian Tasks and Dataview fields,
   POSIX locks, ISO 8601. A house format needs a reason no standard covers.
 - Decide formats before data exists: changing a shape after notes carry it is a
   migration.
-- Emit once, derive everywhere: each fact, rule or shape has one source here
-  (`schema` for field rules and the settable frontmatter fields, `fsx.Vault.Update` for writes, `core/fields.go` for
-  masks, `core/next.go` for next steps, the command table for CLI surfaces) and
-  everything else derives from it. A second copy is a defect; remove it and add
-  the guard that stops a third. Source guards live in `internal/archtest`
+- Each fact's one source: `schema` for field rules and the settable
+  frontmatter fields, `fsx.Vault.Update` for writes, `core/fields.go` for
+  masks, `core/next.go` for next steps, the command table for CLI surfaces.
+  Source guards live in `internal/archtest`
   (`sections.Slugify` is the one slug function: `TestOneSlugFunction`;
   `sections.Body` splits a body and finds and edits its sections:
   `TestOneBodySplitter`; `fsx.Vault.ReadNote`/`frontmatter.ReadFile` read and
