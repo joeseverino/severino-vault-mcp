@@ -5,10 +5,6 @@ description: How to use the severino-vault-mcp tools. Load it for any question t
 
 # Using the vault
 
-The server serves every vault: labs (homelab infrastructure, runbooks,
-projects), edu (coursework and certifications), and any vault a provider
-adds. Every shared tool takes `vault` (default labs).
-
 ## Answering
 
 1. Operational questions ("how do I X", "what's the runbook for Y"): call
@@ -60,7 +56,7 @@ adds. Every shared tool takes `vault` (default labs).
 public, internal and sensitive bodies come back from `read_doc` (sensitive
 adds an `advisory` to pass along). restricted bodies are withheld unless the
 user explicitly needs one; pass `include_restricted=True`, which also needs the
-user's Touch ID approval through 1Password, from the top-level session only.
+user's Touch ID approval through 1Password.
 
 ## When a call fails
 
@@ -92,7 +88,7 @@ each candidate's doc_id in `next_steps`; retry with the one you mean.
   `add_repos` / `remove_repos` and `queue_prefix`. Name a registered doc with
   the `doc_id` argument alone, which takes that reference; `relative_path` is
   for registering a file with no frontmatter yet, and the `doc_id` given then
-  becomes the new block's id. A registered doc's doc_id never changes.
+  becomes the new block's id.
   `unset` takes field names to remove from the block (a required field is
   refused).
 - `write_doc` creates a registered doc, or replaces, appends to or deletes one section
