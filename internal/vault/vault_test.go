@@ -1,14 +1,19 @@
 package vault_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/clock"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/config"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/evals"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/search"
 	tk "github.com/joeseverino/severino-vault-mcp/v3/internal/testkit"
@@ -205,12 +210,60 @@ func FuzzComparePaths(f *testing.F) {
 	})
 }
 
-func BenchmarkIndexBuild(b *testing.B) {
+// backdate dates every file under root an hour back, past the window in
+// which a note just written is read again at the next build.
+func backdate(tb testing.TB, root string) {
+	hourAgo := time.Now().Add(-time.Hour)
+	if err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(p, hourAgo, hourAgo)
+	}); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+// benchVault is a vault to build in the benchmarks and a fresh loader over
+// it: the fixture, or with SVMC_EVAL_VAULT a copy of a real vault, so a
+// benchmark that touches a note never writes the vault it was given.
+func benchVault(b *testing.B) (string, func() *vault.Loader) {
+	if real := os.Getenv("SVMC_EVAL_VAULT"); real != "" {
+		root := b.TempDir()
+		if err := os.CopyFS(root, os.DirFS(real)); err != nil {
+			b.Fatal(err)
+		}
+		backdate(b, root)
+		return root, func() *vault.Loader { return vault.NewLoader(evals.RealConfig(root)) }
+	}
 	root := tk.FakeVault(b)
 	tk.MultisectionDoc(b, root)
-	loader := tk.Loader(root)
+	backdate(b, root)
+	return root, func() *vault.Loader { return tk.Loader(root) }
+}
+
+// BenchmarkIndexBuild is a first build, which reads every note.
+func BenchmarkIndexBuild(b *testing.B) {
+	_, loader := benchVault(b)
+	b.ReportAllocs()
 	for b.Loop() {
-		loader.Index(true)
+		loader().Index(false)
+	}
+}
+
+// BenchmarkIndexRebuild is the check and build after one note changed.
+func BenchmarkIndexRebuild(b *testing.B) {
+	_, loader := benchVault(b)
+	l := loader()
+	note := l.Index(false).Docs[0].Path
+	at := time.Now()
+	b.ReportAllocs()
+	for b.Loop() {
+		at = at.Add(time.Second)
+		if err := os.Chtimes(note, at, at); err != nil {
+			b.Fatal(err)
+		}
+		l.Index(true)
 	}
 }
 
@@ -232,29 +285,109 @@ func TestLoaderIsSafeForConcurrentUse(t *testing.T) {
 }
 
 // Past cache_seconds the index is rebuilt only when the vault changed: an
-// unchanged vault keeps the same index, and an edited, added or removed note
-// gives a new one.
+// unchanged vault keeps the same index, and every kind of change gives a new
+// one, equal to a first build of the same files, that reads only the note
+// the change touched and shares every other doc with the index before it.
 func TestIndexRebuildsOnlyWhenTheVaultChanged(t *testing.T) {
 	root := tk.FakeVault(t)
+	backdate(t, root)
+	now := clock.Now
+	t.Cleanup(func() { clock.Now = now })
+	later := func() time.Time { return time.Now().Add(time.Hour) }
+	clock.Now = later
 	l := tk.Loader(root)
-	first := l.Index(false)
-	if l.Index(false) != first {
+	idx := l.Index(false)
+	if l.Index(false) != idx || l.Index(true) != idx {
 		t.Fatal("an unchanged vault was indexed again")
 	}
+	const probe = "rb-signature-probe"
 	note := filepath.Join(root, "03 Runbooks", "Signature Probe.md")
-	tk.Write(t, note, "---\ndoc_id: rb-signature-probe\ntitle: Signature Probe\ndoc_type: runbook\nstatus: active\n---\nBody.\n")
-	added := l.Index(false)
-	if added == first || added.ByDocID["rb-signature-probe"] == nil {
-		t.Fatal("an added note was not indexed")
+	probeDoc := func(title string) string {
+		return "---\ndoc_id: " + probe + "\ntitle: " + title + "\ndoc_type: runbook\nstatus: active\n---\nBody.\n"
 	}
-	tk.Write(t, note, "---\ndoc_id: rb-signature-probe\ntitle: Signature Probe Renamed\ndoc_type: runbook\nstatus: active\n---\nBody, longer now.\n")
-	if edited := l.Index(false); edited == added || edited.ByDocID["rb-signature-probe"].Title != "Signature Probe Renamed" {
-		t.Fatal("an edited note was not indexed again")
+	move := func(to string) func() {
+		return func() {
+			to = filepath.Join(root, to)
+			if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(note, to); err != nil {
+				t.Fatal(err)
+			}
+			note = to
+		}
 	}
-	if err := os.Remove(note); err != nil {
+	aliases := filepath.Join(root, ".svmc", "aliases.toml")
+	for _, c := range []struct {
+		name   string
+		change func()
+		holds  func(*vault.Index) bool
+	}{
+		{"a note added", func() { tk.Write(t, note, probeDoc("Signature Probe")) },
+			func(idx *vault.Index) bool { return idx.ByDocID[probe] != nil }},
+		{"a note edited", func() { tk.Write(t, note, probeDoc("Signature Probe Renamed")) },
+			func(idx *vault.Index) bool { return idx.ByDocID[probe].Title == "Signature Probe Renamed" }},
+		{"a note renamed", move("03 Runbooks/Signature Probe Moved.md"),
+			func(idx *vault.Index) bool { return idx.ByDocID[probe].Stem() == "Signature Probe Moved" }},
+		{"a note moved into the archive", move("99 Archive/Signature Probe.md"),
+			func(idx *vault.Index) bool {
+				return idx.ByDocID[probe].Archived && slices.Contains(idx.Archived, idx.ByDocID[probe])
+			}},
+		{"a note moved out of the archive", move("03 Runbooks/Signature Probe.md"),
+			func(idx *vault.Index) bool { return slices.Contains(idx.Docs, idx.ByDocID[probe]) }},
+		{"the aliases file changed", func() { tk.Write(t, aliases, tk.Read(t, aliases)+"\"probe\" = \""+probe+"\"\n") },
+			func(idx *vault.Index) bool { return idx.Aliases["probe"] == probe }},
+		{"a project folder added", func() {
+			tk.Write(t, filepath.Join(root, "01 Projects", "Example Site", "index.md"), "# Example Site\n")
+		},
+			func(idx *vault.Index) bool { return slices.Contains(idx.Projects, "Example Site") }},
+		{"a note deleted", func() {
+			if err := os.Remove(note); err != nil {
+				t.Fatal(err)
+			}
+		}, func(idx *vault.Index) bool { return idx.ByDocID[probe] == nil }},
+	} {
+		c.change()
+		next := l.Index(false)
+		if next == idx || !c.holds(next) {
+			t.Fatalf("%s: not indexed again", c.name)
+		}
+		if fresh := tk.Loader(root).Index(false); !reflect.DeepEqual(next, fresh) {
+			t.Fatalf("%s: the rebuilt index differs from a first build", c.name)
+		}
+		for _, d := range idx.WithArchived() {
+			if d.DocID != probe && !slices.Contains(next.WithArchived(), d) {
+				t.Fatalf("%s: %s was read again", c.name, d.DocID)
+			}
+		}
+		if l.Index(false) != next {
+			t.Fatalf("%s: indexed again with no further change", c.name)
+		}
+		idx = next
+	}
+
+	// A note read within racyWindow of its modification is read again at
+	// each check until it is older, so a rewrite that keeps its size and
+	// time is seen.
+	tk.Write(t, note, probeDoc("Signature Probe A"))
+	info, err := os.Stat(note)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Index(false).ByDocID["rb-signature-probe"] != nil {
-		t.Fatal("a removed note stayed in the index")
+	clock.Now = func() time.Time { return info.ModTime().Add(time.Second) }
+	if l.Index(false).ByDocID[probe].Title != "Signature Probe A" {
+		t.Fatal("an added note was not indexed")
+	}
+	tk.Write(t, note, probeDoc("Signature Probe B"))
+	if err := os.Chtimes(note, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if l.Index(false).ByDocID[probe].Title != "Signature Probe B" {
+		t.Fatal("a same-size rewrite of a racy note kept its first text")
+	}
+	clock.Now = later
+	settled := l.Index(false)
+	if l.Index(false) != settled {
+		t.Fatal("a note past racyWindow was read again")
 	}
 }

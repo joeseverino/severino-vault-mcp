@@ -5,9 +5,6 @@ package vault
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -19,6 +16,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/clock"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/config"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/frontmatter"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/fsx"
@@ -178,7 +176,8 @@ func globEscape(p string) string {
 	return r.Replace(p)
 }
 
-// Doc is one indexed vault doc.
+// Doc is one indexed vault doc. Every index built while its file is
+// unchanged shares it, so nothing changes a Doc once it is read.
 type Doc struct {
 	DocID           string
 	Title           string
@@ -375,21 +374,30 @@ type Loader struct {
 	Config config.Config
 	mu     sync.Mutex // guards the fields below and a rebuild, so callers share one build
 	index  *Index
-	// signature is the vault's state the index was built from, checkedAt
-	// when it last matched the vault.
-	signature string
+	// seen is the vault's state the index was built from, checkedAt when it
+	// last matched the vault.
+	seen      scan
 	checkedAt time.Time
-	builds    int // index builds so far, which a test reads to hold a call to the builds it needs
+	// docs is the doc read from each file of seen, nil for a file that is
+	// no doc, so a rebuild reads only the files whose stamp changed. A file
+	// that failed to read or was racy when read is left out, to be read
+	// again.
+	docs map[file]*Doc
+	// racy is whether the index holds a file that was racy when read, so
+	// the next check rebuilds whatever the scan says.
+	racy   bool
+	builds int // index builds so far, which a test reads to hold a call to the builds it needs
 }
 
 // NewLoader returns a loader for cfg.
 func NewLoader(cfg config.Config) *Loader { return &Loader{Config: cfg} }
 
-// Index returns the cached index, rebuilding on force or when the vault
-// changed. Within cache_seconds of the last check the index is trusted; past
-// it, a stat of every note (a few milliseconds, against tens for a build)
-// decides whether to rebuild. The returned index is never modified
-// afterwards, so callers read it freely.
+// Index returns the cached index, rebuilt when the vault changed. Within
+// cache_seconds of the last check the index is trusted; past it, or on
+// force, a stat of every note (a few milliseconds, against tens for reading
+// them) decides whether to rebuild, and a rebuild reads only the notes whose
+// stamp changed or that were racy when read. The returned index is never
+// modified afterwards, so callers read it freely.
 func (l *Loader) Index(force bool) *Index {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -398,46 +406,81 @@ func (l *Loader) Index(force bool) *Index {
 		return l.index
 	}
 	// Taken before the build, so a note changed during it differs at the next check.
-	sig := l.vaultSignature()
-	if force || l.index == nil || l.index.Err != nil || sig != l.signature {
-		l.index = l.build()
-		l.signature = sig
+	s := l.scan()
+	if l.index == nil || l.index.Err != nil || l.racy || !s.equal(l.seen) {
+		l.index = l.build(s)
+		l.seen = s
 		l.builds++
 	}
 	l.checkedAt = now
 	return l.index
 }
 
-// vaultSignature hashes what an index is built from: each note's path, size
-// and modification time, the aliases file's, and the project folders.
-func (l *Loader) vaultSignature() string {
-	h := sha256.New()
-	dirs := l.Config.SearchDirs()
-	if l.Config.ArchiveDir != "" {
-		dirs = append(slices.Clone(dirs), l.Config.ArchiveDir)
-	}
-	stamp := func(p string) {
-		if info, err := os.Stat(p); err == nil {
-			fmt.Fprintf(h, "%s\x00%d\x00%d\n", p, info.Size(), info.ModTime().UnixNano())
-		}
-	}
-	for _, p := range MarkdownFiles(l.Config.VaultPath, dirs) {
-		stamp(p)
-	}
-	stamp(l.Config.AliasesPath)
-	for _, name := range l.projectNames() {
-		fmt.Fprintf(h, "project\x00%s\n", name)
-	}
-	return hex.EncodeToString(h.Sum(nil))
+// file is a note as a stat sees it: its path, which listing it came from,
+// and its size and modification time. A note whose stamp is unchanged is
+// taken as unchanged and not read again, the way gopls's file cache and
+// git's index trust a modification time, and as they do, only once it is
+// racyWindow old: a file read sooner, racy, may be written again within the
+// same tick of a coarse clock, keeping its size and time.
+type file struct {
+	path     string // absolute
+	archived bool   // listed from the archive folder
+	size     int64
+	mtime    int64 // UnixNano
 }
 
-// Invalidate drops the cached index after a write, so the next Index call
-// builds one that holds the write. A process that reads no index after its
-// write builds none.
+const racyWindow = 2 * time.Second
+
+func (f file) racyAt(now time.Time) bool { return now.Sub(time.Unix(0, f.mtime)) < racyWindow }
+
+// scan is what an index is built from: every note in listing order, the
+// aliases file, and the names a related_projects entry may hold.
+type scan struct {
+	files    []file
+	aliases  file
+	projects []string
+}
+
+func (s scan) equal(o scan) bool {
+	return s.aliases == o.aliases && slices.Equal(s.files, o.files) && slices.Equal(s.projects, o.projects)
+}
+
+// stat is p's stamp, and false when it cannot be read.
+func stat(p string, archived bool) (file, bool) {
+	info, err := os.Stat(p)
+	if err != nil {
+		return file{}, false
+	}
+	return file{p, archived, info.Size(), info.ModTime().UnixNano()}, true
+}
+
+// scan lists and stats every note once: the live folders', then the
+// archive's.
+func (l *Loader) scan() scan {
+	var s scan
+	add := func(dirs []string, archived bool) {
+		for _, p := range MarkdownFiles(l.Config.VaultPath, dirs) {
+			if f, ok := stat(p, archived); ok {
+				s.files = append(s.files, f)
+			}
+		}
+	}
+	add(l.Config.SearchDirs(), false)
+	if l.Config.ArchiveDir != "" {
+		add([]string{l.Config.ArchiveDir}, true)
+	}
+	s.aliases, _ = stat(l.Config.AliasesPath, false)
+	s.projects = l.projectNames()
+	return s
+}
+
+// Invalidate makes the next Index call check the vault whatever
+// cache_seconds says, so it holds a write. A process that reads no index
+// after its write checks nothing.
 func (l *Loader) Invalidate() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.index = nil
+	l.checkedAt = time.Time{}
 }
 
 // Builds is how many indexes this loader has built.
@@ -501,40 +544,56 @@ func siteContentID(rel string) string {
 	return ""
 }
 
-func (l *Loader) build() *Index {
+// build indexes the files of s, reading each one the last build kept no doc
+// for and taking the doc of every other from it. Everything the index holds
+// across docs is derived again from the docs, and the aliases file is read
+// again.
+func (l *Loader) build(s scan) *Index {
 	idx := newIndex()
 	if err := l.Readable(); err != nil {
 		idx.Err = err
 		return idx
 	}
-	for _, p := range MarkdownFiles(l.Config.VaultPath, l.Config.SearchDirs()) {
-		if d := l.readDoc(p); d != nil {
+	now := clock.Now()
+	l.racy = s.aliases.path != "" && s.aliases.racyAt(now)
+	docs := make(map[file]*Doc, len(s.files))
+	for _, f := range s.files {
+		d, ok := l.docs[f]
+		if !ok {
+			var err error
+			d, err = l.readDoc(f.path, f.archived)
+			racy := err == nil && f.racyAt(now)
+			l.racy = l.racy || racy
+			ok = err == nil && !racy
+		}
+		if ok {
+			docs[f] = d
+		}
+		switch {
+		case d == nil:
+		case f.archived:
+			idx.addArchived(d)
+		default:
 			idx.add(d)
 		}
 	}
-	if l.Config.ArchiveDir != "" {
-		for _, p := range MarkdownFiles(l.Config.VaultPath, []string{l.Config.ArchiveDir}) {
-			if d := l.readDoc(p); d != nil {
-				d.Archived = true
-				idx.addArchived(d)
-			}
-		}
-	}
+	l.docs = docs
 	idx.Aliases, idx.InvalidAliases = l.loadAliases(idx)
-	idx.Projects = l.projectNames()
+	idx.Projects = s.projects
 	return idx
 }
 
 // readDoc is the doc at p, an absolute path, or nil when it carries no
-// doc_id.
-func (l *Loader) readDoc(p string) *Doc {
+// doc_id or cannot be read. archived marks a doc read from the archive
+// folder.
+func (l *Loader) readDoc(p string, archived bool) (*Doc, error) {
 	note, err := frontmatter.ReadFile(p)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	fm, body, start := note.FM, note.Body, note.StartLine
 	if fm == nil || fm.Len() == 0 {
-		return nil
+		return nil, nil
 	}
 	rel, err := filepath.Rel(l.Config.VaultPath, p)
 	if err != nil {
@@ -552,9 +611,9 @@ func (l *Loader) readDoc(p string) *Doc {
 		}
 	}
 	if id, _ := fm.Get("doc_id"); !pystr.Truthy(id) {
-		return nil
+		return nil, nil
 	}
-	return l.makeDoc(p, rel, fm, body, start)
+	return l.makeDoc(p, rel, archived, fm, body, start), nil
 }
 
 func (l *Loader) loadAliases(idx *Index) (map[string]string, map[string]string) {
@@ -608,7 +667,7 @@ func fileTitle(rel string) string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-func (l *Loader) makeDoc(p, rel string, fm *jsonx.Obj, body string, start int) *Doc {
+func (l *Loader) makeDoc(p, rel string, archived bool, fm *jsonx.Obj, body string, start int) *Doc {
 	extra := jsonx.New()
 	for _, k := range fm.Keys() {
 		if !coreKeys[k] {
@@ -643,6 +702,7 @@ func (l *Loader) makeDoc(p, rel string, fm *jsonx.Obj, body string, start int) *
 		Path:            p,
 		RelativePath:    rel,
 		ReadOnlyDir:     l.Config.ReadOnlyDir(rel),
+		Archived:        archived,
 		Body:            body,
 		BodyStartLine:   start,
 		Sections:        sections.Parse(body, start),

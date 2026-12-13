@@ -78,7 +78,11 @@ any client message, so the first search finds it building or ready whatever
 protocol the client speaks, and the handshake never waits on it. A call trusts the
 index for `SVMC_CACHE_SECONDS` (default 30); after that it
 stats every note, the aliases file and the projects folder, and rebuilds
-only when one of them changed.
+only when one of them changed. A rebuild reads only the notes whose size or
+modification time changed and keeps every other doc from the index before
+it. A note read less than two seconds after its modification, which a
+second write could change again within the same clock tick, is read again
+at every check until it is older, as git and gopls treat such files.
 
 - `internal/core`: the shared tools, transport-free.
 - `internal/vaults`, `internal/provider`: composition.
