@@ -12,6 +12,7 @@ import (
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/config"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/core"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/frontmatter"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/gate"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/query"
@@ -88,7 +89,7 @@ last_reviewed: 2026-01-01
 func TestFindRoutesToTheNamedVault(t *testing.T) {
 	v := newTwoVaults(t)
 	labs := find(v.labs, "proxy host")
-	if labs.Str("mode") != "relevance" || tk.Get(labs, "match_count") != 1 {
+	if labs.Str("by") != "relevance" || tk.Get(labs, "match_count") != 1 {
 		t.Fatalf("labs find: %v", jsonx.Compact(labs))
 	}
 	if got := tk.IDs(tk.Hits(labs, "hits")); !slices.Equal(got, []string{"rb-add-proxy-host"}) {
@@ -243,19 +244,6 @@ func TestRestrictedBodyStaysGatedPerVault(t *testing.T) {
 	}
 }
 
-func TestResourcesRenderPerVault(t *testing.T) {
-	v := newTwoVaults(t)
-	if !strings.Contains(core.RenderDoc(v.edu, "course-cs6250"), "Routing and BGP") {
-		t.Fatal("edu resource")
-	}
-	if !strings.Contains(core.RenderDoc(v.labs, "course-cs6250"), "Not Found") {
-		t.Fatal("labs resource found an edu doc")
-	}
-	if strings.Contains(core.RenderDoc(v.edu, "res-exam-answers"), "secret body") {
-		t.Fatal("restricted resource leaked")
-	}
-}
-
 func TestSetFrontmatterValidatesAgainstEachVaultsProfile(t *testing.T) {
 	v := newTwoVaults(t)
 	fields := write.With("doc_id", "course-cs6200", "title", "Lecture", "doc_type", "course", "system", "Georgia Tech", "environment", "gatech")
@@ -331,10 +319,6 @@ sensitivity: internal
 		if h.Str("doc_id") == "rb-add-nginx-proxy-host" {
 			t.Fatal("duplicate ranked")
 		}
-	}
-	res := core.RenderDoc(v, "rb-add-nginx-proxy-host")
-	if !strings.Contains(res, "# Duplicate Vault Doc ID") || !strings.Contains(res, "03 Runbooks/Duplicate.md") {
-		t.Fatal(res)
 	}
 }
 
@@ -441,9 +425,16 @@ last_reviewed: 2026-05-01
 tags: [index, mcp, navigation]
 `, "# Example Operations Vault Quick Index\n\n| Intent | Command | Doc |\n|---|---|---|\n"+
 		"| Check AdGuard Home container status | `ssh docker.internal.example 'cd /opt/apps/adguard && docker compose ps'` | [[AdGuard Home Setup]] |\n")
-	r := find(tk.Vault(root), "how do i check the status of the adguard home container?")
+	v := tk.Vault(root)
+	q := "how do i check the status of the adguard home container?"
+	r := find(v, q)
 	if tk.Get(r, "hits.0.doc_id") != "infra-adguard-home" || tk.Get(r, "recommended.target_doc_id") != "infra-adguard-home" || !strings.Contains(tk.Get(r, "recommended.command").(string), "docker compose ps") {
 		t.Fatal(jsonx.Compact(r))
+	}
+	// The recommendation's source is a doc read_doc reads.
+	src, _ := tk.Get(findFull(v, q, "relevance"), "recommended.source_doc_id").(string)
+	if qi := core.ReadDoc(v, src, core.ReadArgs{}); !strings.Contains(qi.Str("body"), "Check AdGuard Home container status") {
+		t.Fatalf("source %q: %s", src, jsonx.Compact(qi))
 	}
 }
 
@@ -591,19 +582,11 @@ func TestReadDocMissingDocGuidesDiscovery(t *testing.T) {
 	}
 }
 
-func TestQuickIndexAndDocResources(t *testing.T) {
-	v := tk.Vault(tk.FakeVault(t))
-	if qi := core.RenderDoc(v, core.QuickIndexDocID); !strings.Contains(qi, "# Example Operations Vault Quick Index") || !strings.Contains(qi, "rb-add-nginx-proxy-host") {
-		t.Fatal(qi)
-	}
-	if d := core.RenderDoc(v, "rb-add-nginx-proxy-host"); !strings.Contains(d, "## Goal") || !strings.Contains(d, "Expose an internal service") {
-		t.Fatal(d)
-	}
-	if d := core.RenderDoc(v, "infra-local-pki"); !strings.Contains(d, "restricted") || !strings.Contains(d, "infra-local-pki") || strings.Contains(d, "CA private key lives offline") {
-		t.Fatal(d)
-	}
-	if d := core.RenderDoc(v, "rb-does-not-exist"); !strings.Contains(d, "# Vault Doc Not Found") || !strings.Contains(d, "rb-does-not-exist") {
-		t.Fatal(d)
+// read_doc is the way to the Quick Index: by its doc_id, like any doc.
+func TestReadDocReadsTheQuickIndexByDocID(t *testing.T) {
+	r := core.ReadDoc(tk.Vault(tk.FakeVault(t)), core.QuickIndexDocID, core.ReadArgs{})
+	if !r.Bool("body_released") || !strings.Contains(r.Str("body"), "# Example Operations Vault Quick Index") || !strings.Contains(r.Str("body"), "rb-add-nginx-proxy-host") {
+		t.Fatal(jsonx.Compact(r))
 	}
 }
 
@@ -661,6 +644,40 @@ func TestSetFrontmatterRegistersABlockWithoutDocID(t *testing.T) {
 	tk.Write(t, filepath.Join(root, "01 Projects", "stub2.md"), "---\ntags: [ci]\n---\n# Stub 2\n")
 	if r := core.SetFrontmatter(tk.Vault(root), "01 Projects/stub2.md", write.With("doc_id", "note-stub")); r.Bool("ok") || !strings.Contains(r.Str("error"), "already exists") {
 		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// Without relative_path, doc_id names the doc as every tool names one, and
+// is no change to it; with relative_path naming a file without frontmatter,
+// doc_id is still the id it registers under.
+func TestSetFrontmatterNamesTheDocByDocIDAlone(t *testing.T) {
+	root := tk.FakeVault(t)
+	v := tk.Vault(root)
+	rel := "03 Runbooks/Add Nginx Proxy Host.md"
+	for ref, status := range map[string]string{"rb-add-nginx-proxy-host": "deprecated", "Add Nginx Proxy Host": "draft", rel: "active"} {
+		r := core.SetFrontmatter(v, "", write.With("doc_id", ref, "status", status))
+		if !r.Bool("ok") {
+			t.Fatalf("%s: %s", ref, jsonx.Compact(r))
+		}
+		fm := frontmatter.NewNote(tk.Read(t, filepath.Join(root, rel))).FM
+		if fm.Str("status") != status || fm.Str("doc_id") != "rb-add-nginx-proxy-host" {
+			t.Fatalf("%s: status %q doc_id %q", ref, fm.Str("status"), fm.Str("doc_id"))
+		}
+	}
+	missing := core.SetFrontmatter(v, "", write.With("doc_id", "note-nowhere", "status", "draft"))
+	if missing.Bool("ok") || !strings.Contains(jsonx.Compact(missing), `relative_path`) {
+		t.Fatal(jsonx.Compact(missing))
+	}
+	if r := core.SetFrontmatter(v, "", write.With("status", "draft")); r.Bool("ok") || !strings.Contains(r.Str("error"), "doc_id or relative_path") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	tk.Write(t, filepath.Join(root, "01 Projects", "stub.md"), "# Stub\n")
+	set := write.With("doc_id", "note-stub", "title", "Stub", "doc_type", "architecture_note", "system", "Stub")
+	if r := core.SetFrontmatter(v, "01 Projects/stub.md", set); !r.Bool("ok") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	if fm := frontmatter.NewNote(tk.Read(t, filepath.Join(root, "01 Projects", "stub.md"))).FM; fm.Str("doc_id") != "note-stub" {
+		t.Fatal("stub not registered under note-stub")
 	}
 }
 
@@ -782,7 +799,7 @@ func TestFindServesReferenceAndReadOnlyFoldersAndValidateSkipsReadOnly(t *testin
 func TestFindTextFallsBackToRelevanceOnZeroHits(t *testing.T) {
 	v := tk.Vault(tk.FakeVault(t))
 	r := findBy(v, "network-operations zzzunmatched", "text")
-	if tk.Get(r, "mode") != "text" || tk.Get(r, "fallback") != "relevance" ||
+	if tk.Get(r, "by") != "text" || tk.Get(r, "fallback") != "relevance" ||
 		!slices.Contains(tk.IDs(tk.Hits(r, "hits")), "rb-add-nginx-proxy-host") {
 		t.Fatal(jsonx.Compact(r))
 	}
@@ -813,10 +830,10 @@ func repoRoot(t *testing.T) string {
 
 func TestSampleVaultIsReproducible(t *testing.T) {
 	v := tk.Vault(filepath.Join(repoRoot(t), "examples", "sample-vault"))
-	if qi := core.RenderDoc(v, core.QuickIndexDocID); !strings.Contains(qi, "Example Operations Vault Quick Index") || !strings.Contains(qi, "rb-generate-internal-cert") {
+	if qi := core.ReadDoc(v, core.QuickIndexDocID, core.ReadArgs{}).Str("body"); !strings.Contains(qi, "Example Operations Vault Quick Index") || !strings.Contains(qi, "rb-generate-internal-cert") {
 		t.Fatal(qi)
 	}
-	if d := core.RenderDoc(v, "rb-generate-internal-cert"); !strings.Contains(d, "## Commands") || !strings.Contains(d, "./cert-gen <service>.internal.example") {
+	if d := core.ReadDoc(v, "rb-generate-internal-cert", core.ReadArgs{}).Str("body"); !strings.Contains(d, "## Commands") || !strings.Contains(d, "./cert-gen <service>.internal.example") {
 		t.Fatal(d)
 	}
 	if tk.Get(find(v, "generate internal certificate"), "hits.0.doc_id") != "rb-generate-internal-cert" {
@@ -952,5 +969,21 @@ func TestTouchReviewedTakesADocIDATitleOrAPath(t *testing.T) {
 	}
 	if r := core.TouchReviewed(tk.Vault(tk.FakeVault(t)), "No Such Doc"); r.Bool("ok") {
 		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+func TestFindAQueryShapedLikeAnItemIDLeadsWithTheQueueRead(t *testing.T) {
+	v := tk.Vault(tk.FakeVault(t))
+	for _, by := range []string{"relevance", "text"} {
+		r := findBy(v, " vmcp-104 ", by)
+		steps, _ := tk.Get(r, "next_steps").([]string)
+		if len(steps) == 0 || !strings.HasPrefix(steps[0], `queue(action="list", id="vmcp-104")`) {
+			t.Fatalf("%s: %s", by, jsonx.Compact(r))
+		}
+	}
+	for _, q := range []string{"nginx proxy", "vmcp", "daily-20260619"} {
+		if steps := jsonx.Compact(tk.Get(find(v, q), "next_steps")); strings.Contains(steps, "queue(") {
+			t.Fatalf("%q is no item id, or names a doc: %s", q, steps)
+		}
 	}
 }

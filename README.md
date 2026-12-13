@@ -29,7 +29,7 @@ here, output is compact JSON without `--pretty`):
 ```json
 {
   "ok": true,
-  "mode": "relevance",
+  "by": "relevance",
   "hits": [
     {
       "doc_id": "rb-generate-internal-cert",
@@ -174,7 +174,7 @@ Shared, each taking `vault`:
 | `log_entries` | Work an append-only log note: one top-level bullet per entry, closed once its line carries " → " and a resolution. |
 | `move_doc` | Move or rename a registered doc; its doc_id and frontmatter stay as they are. |
 | `move_folder` | Move or rename a folder with everything in it (notes, Reports/, assets), then point every link at the new path. |
-| `queue` | Track work in a project's queue: one Obsidian task per item in 01 Projects/&lt;project>/Queue.md (cross-cutting work in 07 Backlog/Queue.md). Kinds: next, delegated (a worker holds it), decision (the user must answer), follow-up. Status: open, returned (delegated only), closed, dropped; a box ticked in Obsidian reads as closed. Each item carries the date it was filed (created); a worker's item may carry base (the branch it lands on), owns (the paths its worker owns) and transcript (the absolute path of the worker transcript holding its brief and report). |
+| `queue` | Track work in a project's queue: one Obsidian task per item in 01 Projects/&lt;project>/Queue.md (cross-cutting work in 07 Backlog/Queue.md). Kinds: next, delegated (a worker holds it), decision (the user must answer), follow-up. Status: open, returned (delegated only), closed, dropped; a box ticked in Obsidian reads as closed. Each item carries the date it was filed (created); a worker's item may carry base (the branch it lands on) and transcript (the absolute path of the worker transcript holding its brief and report), and any item a priority (highest, high, medium, low, lowest). |
 | `read_doc` | Read a vault doc's markdown body, gated by its sensitivity. |
 | `set_frontmatter` | Create or update a doc's frontmatter, validated against the vault's schema. |
 | `write_doc` | Create a registered doc, or edit a section or a passage of its body, validated against the vault's schema. |
@@ -189,8 +189,25 @@ inline limit; only a whole body asked for with `fields=["body"]` can pass it.
 
 How an agent should use them (find before prose, answer in the doc's words,
 the sensitivity rules, writes) is the `vault` skill, `skills/vault/SKILL.md`;
-the server's instructions point to it. Resources are
-`vault://{vault}/quick-index` and `vault://{vault}/doc/{doc_id}`.
+the server's instructions point to it. The server serves no resources;
+`read_doc` reads the Quick Index (`report-playbook-mcp-index`) and every
+other doc by its doc_id.
+
+## Prompts
+
+Two prompts are commands you type in Claude Code, which lists them as
+`/severino-vault-mcp:queue` and `/severino-vault-mcp:lessons`:
+
+- `queue` lists the open items of the queue of the project the session runs
+  in (`/severino-vault-mcp:queue backlog` names another).
+- `lessons` lists the open entries of the Agent Lessons log note that name
+  the session's repository (`/severino-vault-mcp:lessons <repo>` names
+  another).
+
+Each reads the list through its tool, so the model calls none, and cuts each
+text as `queue list` does. Claude Code hands the list to the model as your
+turn, and the message asks it to show the list as it is. The contract is in
+[`docs/ai-tool-contract.md`](docs/ai-tool-contract.md#prompts).
 
 ## CLI
 

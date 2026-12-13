@@ -33,6 +33,9 @@ func TestMain(m *testing.M) {
 		runFakeProvider(name)
 		return
 	}
+	// Claude Code gives every process it starts, a test run included, the
+	// session's project root; a test that wants one sets it itself.
+	_ = os.Unsetenv(projectDirEnv)
 	os.Exit(m.Run())
 }
 
@@ -62,7 +65,7 @@ func runFakeProvider(name string) {
 func connect(t *testing.T, reg *vaults.Registry) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
-	server := New(reg, io.Discard)
+	server := New(reg, serverLog(t))
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := server.Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
@@ -74,6 +77,24 @@ func connect(t *testing.T, reg *vaults.Registry) *mcp.ClientSession {
 	t.Cleanup(func() { session.Close() })
 	return session
 }
+
+// serverLog is the log of a server a test builds: it fails the test on a
+// result key the tool's output schema leaves out, which every core tool's
+// answer is checked for on its way out, and drops the rest.
+func serverLog(t *testing.T) io.Writer {
+	return writerFunc(func(p []byte) (int, error) {
+		for line := range strings.Lines(string(p)) {
+			if rest, ok := strings.CutPrefix(line, undeclaredLine); ok {
+				t.Errorf("undeclared result keys of %s", rest)
+			}
+		}
+		return len(p), nil
+	})
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func tools(t *testing.T, s *mcp.ClientSession) map[string]*mcp.Tool {
 	out := map[string]*mcp.Tool{}
@@ -118,6 +139,28 @@ func labsOnly(t *testing.T) (*vaults.Registry, string) {
 	root := tk.FakeVault(t)
 	env := tk.Env(root)
 	return vaults.Build(context.Background(), env, io.Discard), root
+}
+
+// set_frontmatter names the doc by doc_id alone, as every doc-naming tool
+// does, and a file without frontmatter still registers by relative_path.
+func TestSetFrontmatterTakesDocIDAlone(t *testing.T) {
+	reg, root := labsOnly(t)
+	s := connect(t, reg)
+	rel := "03 Runbooks/Add Nginx Proxy Host.md"
+	for ref, status := range map[string]string{"rb-add-nginx-proxy-host": "deprecated", "Add Nginx Proxy Host": "draft", rel: "active"} {
+		if r, isErr := call(t, s, "set_frontmatter", map[string]any{"doc_id": ref, "status": status}); isErr || !r.Bool("ok") {
+			t.Fatalf("%s: %s", ref, jsonx.Compact(r))
+		}
+		if body := tk.Read(t, filepath.Join(root, rel)); !strings.Contains(body, "\nstatus: "+status+"\n") || !strings.Contains(body, "\ndoc_id: rb-add-nginx-proxy-host\n") {
+			t.Fatalf("%s: status %s not written", ref, status)
+		}
+	}
+	tk.Write(t, filepath.Join(root, "01 Projects", "stub.md"), "# Stub\n")
+	r, isErr := call(t, s, "set_frontmatter", map[string]any{"relative_path": "01 Projects/stub.md",
+		"doc_id": "note-stub", "title": "Stub", "doc_type": "architecture_note", "system": "Stub"})
+	if isErr || !r.Bool("ok") || !strings.HasPrefix(tk.Read(t, filepath.Join(root, "01 Projects", "stub.md")), "---\ndoc_id: note-stub\n") {
+		t.Fatal(jsonx.Compact(r))
+	}
 }
 
 func TestLabsOnlyWhenEduAndProvidersAreAbsent(t *testing.T) {
@@ -199,19 +242,26 @@ func TestToolCallsRouteAndValidate(t *testing.T) {
 	}
 }
 
-func TestResourcesResolvePerVault(t *testing.T) {
+// The server serves tools only: read_doc reads the Quick Index and every doc,
+// so it advertises no resources and a client opens no resource listen.
+func TestTheServerAdvertisesNoResources(t *testing.T) {
 	reg, _ := labsOnly(t)
-	s := connect(t, reg)
-	res, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "vault://labs/doc/rb-add-nginx-proxy-host"})
-	if err != nil || !strings.Contains(res.Contents[0].Text, "Expose an internal service") {
-		t.Fatal(err)
-	}
-	res, err = s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "vault://labs/quick-index"})
-	if err != nil || !strings.Contains(res.Contents[0].Text, "Quick Index") {
-		t.Fatal(err)
-	}
-	if _, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "vault://nope/quick-index"}); err == nil {
-		t.Fatal("unknown vault resolved")
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		ctx := context.Background()
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := New(reg, serverLog(t)).Connect(ctx, st, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).
+			Connect(ctx, ct, &mcp.ClientSessionOptions{ProtocolVersion: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		caps := session.InitializeResult().Capabilities
+		session.Close()
+		if caps.Resources != nil || caps.Tools == nil {
+			t.Errorf("protocol %q: capabilities %+v, want tools and no resources", version, caps)
+		}
 	}
 }
 
@@ -287,10 +337,22 @@ func TestEveryToolRejectsUnknownArguments(t *testing.T) {
 		if !isErr || !strings.Contains(r.Str("error"), "unknown arguments \"not_an_argument\"") {
 			t.Errorf("%s accepted an unknown argument: %s", name, jsonx.Compact(r))
 		}
+		// A frontmatter tool lists the labs fields, the vault the call names
+		// by default, and none only another vault declares; every other tool
+		// lists all it declares.
+		var others []string
+		if _, frontmatter := scoped[name]; frontmatter {
+			for _, v := range reg.Vaults {
+				if v.Profile != nil && v.Name != "labs" {
+					others = append(others, own(v.Profile, name)...)
+				}
+			}
+		}
 		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
 		for prop := range props {
-			if !strings.Contains(r.Str("error"), strconv.Quote(prop)) {
-				t.Errorf("%s: error doesn't list %s: %s", name, prop, r.Str("error"))
+			elsewhere := slices.Contains(others, prop) && !slices.Contains(own(reg.Lookup("labs").Profile, name), prop)
+			if listed := strings.Contains(r.Str("error"), strconv.Quote(prop)); listed == elsewhere {
+				t.Errorf("%s: error lists %s %v: %s", name, prop, listed, r.Str("error"))
 			}
 		}
 	}
@@ -301,7 +363,7 @@ func TestSetFrontmatterRefusesAFieldsObject(t *testing.T) {
 	before := tk.Read(t, filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md"))
 	r, isErr := call(t, connect(t, reg), "set_frontmatter", map[string]any{
 		"relative_path": "03 Runbooks/Add Nginx Proxy Host.md", "fields": map[string]any{"status": "draft"}})
-	if !isErr || !strings.Contains(r.Str("error"), "unknown arguments \"fields\"; valid arguments are \"") {
+	if !isErr || !strings.Contains(r.Str("error"), `unknown arguments "fields" for vault "labs"; valid arguments are "`) {
 		t.Fatal(jsonx.Compact(r))
 	}
 	if tk.Read(t, filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md")) != before {
@@ -318,12 +380,12 @@ func TestWriteDocCreatesThenEditsASection(t *testing.T) {
 	if r, isErr := call(t, s, "write_doc", create); isErr || !r.Bool("ok") || r.Str("relative_path") != rel {
 		t.Fatal(jsonx.Compact(r))
 	}
-	r, isErr := call(t, s, "write_doc", map[string]any{"mode": "replace_section", "doc_id": "rb-rotate-example-token",
+	r, isErr := call(t, s, "write_doc", map[string]any{"action": "replace_section", "doc_id": "rb-rotate-example-token",
 		"heading": "Steps", "body": "1. Run `y`.\n"})
 	if isErr || !r.Bool("ok") || !strings.HasSuffix(tk.Read(t, filepath.Join(root, rel)), "## Steps\n\n1. Run `y`.\n") {
 		t.Fatal(jsonx.Compact(r))
 	}
-	if r, isErr := call(t, s, "write_doc", map[string]any{"mode": "rewrite", "body": "x"}); !isErr || !strings.Contains(r.Str("error"), "mode: input should be") {
+	if r, isErr := call(t, s, "write_doc", map[string]any{"action": "rewrite", "body": "x"}); !isErr || !strings.Contains(r.Str("error"), "action: input should be") {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
@@ -362,19 +424,40 @@ func TestProviderSpecsFromConfig(t *testing.T) {
 
 // The registered tool names are a contract Claude Code binds to:
 // tests/golden/mcp-tools.txt, composed as labs plus an empty edu vault.
-// SVMC_UPDATE_GOLDEN=1 rewrites it.
 func TestToolNamesMatchTheGolden(t *testing.T) {
 	root := tk.Dir(t)
 	env := tk.Env(root, "SVMC_EDU_CONFIG", eduConfig(t, root))
-	got := strings.Join(names(tools(t, connect(t, vaults.Build(context.Background(), env, io.Discard)))), "\n") + "\n"
+	matchGolden(t, "mcp-tools.txt", names(tools(t, connect(t, vaults.Build(context.Background(), env, io.Discard)))))
+}
+
+// The prompt names are the slash commands a person types in Claude Code:
+// tests/golden/mcp-prompts.txt.
+func TestPromptNamesMatchTheGolden(t *testing.T) {
+	reg, _ := labsOnly(t)
+	var got []string
+	for p, err := range connect(t, reg).Prompts(context.Background(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p.Name)
+	}
+	slices.Sort(got)
+	matchGolden(t, "mcp-prompts.txt", got)
+}
+
+// matchGolden holds names, one per line, to tests/golden/<file>;
+// SVMC_UPDATE_GOLDEN=1 rewrites it.
+func matchGolden(t *testing.T, file string, names []string) {
+	t.Helper()
+	got := strings.Join(names, "\n") + "\n"
 	wd, _ := os.Getwd()
-	path := filepath.Join(wd, "..", "..", "tests", "golden", "mcp-tools.txt")
+	path := filepath.Join(wd, "..", "..", "tests", "golden", file)
 	if os.Getenv("SVMC_UPDATE_GOLDEN") == "1" { // mise run golden:update
 		tk.Write(t, path, got)
 	}
 	golden, err := os.ReadFile(path)
 	if err != nil || got != string(golden) {
-		t.Fatalf("tool names drifted:\n%s", got)
+		t.Fatalf("%s drifted:\n%s", file, got)
 	}
 }
 

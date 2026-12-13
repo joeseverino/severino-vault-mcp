@@ -59,18 +59,35 @@ func (h *handlers) vaultProp(desc string) *jsonx.Obj {
 // addTool registers every tool, core or provider, so a call naming an argument
 // its schema doesn't declare fails before the handler runs: a mistyped key
 // would otherwise be dropped and the call answer as if it had done the work.
-func addTool(s *mcp.Server, tool *mcp.Tool, next mcp.ToolHandler) {
+// rules add a core tool's own checks to the schema's.
+func addTool(s *mcp.Server, tool *mcp.Tool, rules argRules, next mcp.ToolHandler) {
 	valid, closed := declaredArgs(tool.InputSchema)
 	if !closed {
 		s.AddTool(tool, next)
 		return
 	}
 	s.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if err := unknownArgs(req.Params.Arguments, valid); err != nil {
-			return argFailure(tool, req.Params.Arguments, err), nil
+		own, vault := valid, ""
+		if rules.scope != nil {
+			if v, name := rules.scope(req.Params.Arguments); v != nil {
+				own, vault = v, name
+			}
+		}
+		if err := unknownArgs(req.Params.Arguments, own, vault); err != nil {
+			return argFailure(tool, req.Params.Arguments, err, rules.refusal), nil
 		}
 		return next(ctx, req)
 	})
+}
+
+// argRules are what a core tool adds to the schema's check of a call.
+type argRules struct {
+	// scope is the arguments a call's vault takes of the tool's declared
+	// ones, which name every vault's frontmatter fields, and that vault's
+	// name; nil when the call names no vault this server has.
+	scope func(raw json.RawMessage) (valid []string, vault string)
+	// refusal is the tool's own refusal of a call, without running it.
+	refusal func(args *jsonx.Obj) *jsonx.Obj
 }
 
 // declaredArgs reads a schema's property names. A schema that declares no
@@ -83,7 +100,9 @@ func declaredArgs(schema any) ([]string, bool) {
 	return slices.Sorted(maps.Keys(s.Properties)), true
 }
 
-func unknownArgs(raw json.RawMessage, valid []string) error {
+// unknownArgs refuses the arguments raw gives that valid leaves out; vault,
+// when set, is the vault valid is scoped to.
+func unknownArgs(raw json.RawMessage, valid []string, vault string) error {
 	var given map[string]json.RawMessage
 	if json.Unmarshal(raw, &given) != nil {
 		return nil // not an object; the handler reports it
@@ -101,7 +120,12 @@ func unknownArgs(raw json.RawMessage, valid []string) error {
 	if len(valid) == 0 {
 		return argError{msg: fmt.Sprintf("unknown arguments %s; this tool takes none", pystr.Quoted(unknown)), unknown: unknown}
 	}
-	return argError{msg: fmt.Sprintf("unknown arguments %s; valid arguments are %s", pystr.Quoted(unknown), pystr.Quoted(valid)), unknown: unknown}
+	where := ""
+	if vault != "" {
+		where = " for vault " + strconv.Quote(vault)
+	}
+	return argError{msg: fmt.Sprintf("unknown arguments %s%s; valid arguments are %s", pystr.Quoted(unknown), where, pystr.Quoted(valid)),
+		unknown: unknown, valid: valid}
 }
 
 // argError is an argument the schema refuses. arg names the one at fault and
@@ -111,6 +135,7 @@ type argError struct {
 	arg     string
 	missing bool
 	unknown []string
+	valid   []string // the names the call could have used, with unknown
 }
 
 func (e argError) Error() string { return e.msg }

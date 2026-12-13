@@ -11,6 +11,7 @@ linters:
     - gocritic
     - gosec
     - staticcheck
+    - unused
   settings:
     exhaustive:
       default-signifies-exhaustive: true

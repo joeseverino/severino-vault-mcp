@@ -91,3 +91,19 @@ func TestANoteCarryingAnIDTwiceIsNotWritten(t *testing.T) {
 	refusedWith(t, core.Queue(v, core.QueueArgs{Action: "add", Project: "Example Tracker", Kind: "next", Text: new("Third")}), `\"ex-1\" on more than one item line`)
 	refusedWith(t, core.Queue(v, core.QueueArgs{Action: "set", ID: "ex-1", Owner: new("worker")}), `\"ex-1\" on more than one item line`)
 }
+
+// A move takes its new id from the allocator add uses: an id under the
+// target's prefix written in another queue is never issued again, by the
+// move or by an add after it.
+func TestAMoveAndAnAddShareTheIDAllocator(t *testing.T) {
+	root, v := queueVault(t)
+	from := add(t, v, "Example Tracker", "next", "Goes")
+	path := filepath.Join(root, trackerQueue)
+	tk.Write(t, path, tk.Read(t, path)+"- [x] Filed before a prefix change #queue/next  [resolution:: x]  [id:: example-site-4]\n")
+	if r := core.Queue(v, core.QueueArgs{Action: "move", ID: from, Project: "example-site"}); !r.Bool("ok") || r.Str("id") != "example-site-5" {
+		t.Fatal(jsonx.Compact(r))
+	}
+	if id := add(t, v, "example-site", "next", "After"); id != "example-site-6" {
+		t.Fatal(id)
+	}
+}

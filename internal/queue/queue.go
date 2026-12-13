@@ -6,7 +6,7 @@
 // docs/ai-tool-contract.md; the store and the tool that write it live in
 // internal/core.
 //
-//   - [<status char>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: …] …  [id:: …]  [dependsOn:: …]  [created:: …]
+//   - [<status char>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: …] …  [id:: …]  [dependsOn:: …]  [created:: …]  [priority:: …]
 //
 // The Tasks plugin hides only the fields it owns, so everything a reader
 // needs to see reads as text: the body as a short link, kind and owner as
@@ -15,8 +15,9 @@
 // it rewrites a line, and moves any it finds among its fields to that spot.
 // Tasks reads its fields from the end of the line and stops at the first one
 // it does not know, so id and dependsOn come after the queue's own fields, in
-// the order Tasks writes them, then the created date, and the done and
-// cancelled dates Tasks or Dataview append when a box is ticked follow them.
+// the order Tasks writes them, then the created date and the priority, and
+// the done and cancelled dates Tasks or Dataview append when a box is ticked
+// follow them.
 package queue
 
 import (
@@ -29,11 +30,29 @@ import (
 	"unicode/utf8"
 )
 
-// Kinds are an item's kinds; Statuses its statuses.
+// Kinds are an item's kinds; Statuses its statuses; Priorities its
+// priorities, highest first, the Tasks plugin's levels.
 var (
-	Kinds    = []string{"next", "delegated", "decision", "follow-up"}
-	Statuses = []string{"open", "returned", "closed", "dropped"}
+	Kinds      = []string{"next", "delegated", "decision", "follow-up"}
+	Statuses   = []string{"open", "returned", "closed", "dropped"}
+	Priorities = []string{"highest", "high", "medium", "low", "lowest"}
 )
+
+// priorityEmoji are the Tasks emoji signifiers of Priorities, in that order.
+// A line may carry one in place of the priority field; it reads as the field.
+var priorityEmoji = []rune{'🔺', '⏫', '🔼', '🔽', '⏬'}
+
+// Rank orders a priority for sorting, lowest rank first: an item with none
+// sits between medium and low, as the Tasks plugin sorts it.
+func Rank(priority string) int {
+	if i := slices.Index(Priorities, priority); i >= 0 {
+		if i > slices.Index(Priorities, "medium") {
+			return i + 1
+		}
+		return i
+	}
+	return slices.Index(Priorities, "low")
+}
 
 // marks are the checkbox characters of the statuses, as the Tasks plugin
 // types them: TODO, IN_PROGRESS, DONE and CANCELLED.
@@ -46,8 +65,8 @@ func Done(status string) bool { return status == "closed" || status == "dropped"
 
 // LinkKeys are the typed links a hook can match an item by. Format writes the
 // body link and the kind and owner tags after the text, then agent, origin,
-// repos, the links, base, owns and resolution in this order, then id,
-// dependsOn and created.
+// repos, the links, base, transcript and resolution in this order, then id,
+// dependsOn, created and priority.
 var LinkKeys = []string{"pr", "branch", "commit", "slug"}
 
 // Unowned is the owner argument meaning nobody; the line omits owner.
@@ -61,8 +80,8 @@ const TokenRule = "one word without spaces, brackets, parentheses or a backslash
 // #owner/<owner>, which any other character would end.
 const OwnerRule = "one word of letters, digits, _ or -"
 
-// PathRule says what an owns entry may hold: a path inside the field's
-// brackets, in a comma list, so neither may appear in it.
+// PathRule says what a transcript may hold: a path inside the field's
+// brackets.
 const PathRule = "a path without a comma, brackets, a backslash or a line break"
 
 // BodyLinkRule says what a body link may name: an Obsidian link target.
@@ -73,6 +92,7 @@ const (
 	idKey        = "id"
 	dependsOnKey = "dependsOn"
 	createdKey   = "created"
+	priorityKey  = "priority"
 	// createdEmoji starts the Tasks emoji form of the created date, which a
 	// person may type; it reads as the created field.
 	createdEmoji = "➕"
@@ -87,15 +107,16 @@ const (
 // matches a query for them.
 var tagKeys = map[string]string{"queue": "kind", "owner": "owner"}
 
-// tasksKeys are the Tasks plugin's own Dataview-format fields besides id and
-// dependsOn. An extra field with one of these keys (or an emoji date) goes
-// after id, where Tasks reads it; any other extra goes before id, so it never
-// stops Tasks' parse short of the id.
-var tasksKeys = []string{"start", "scheduled", "due", "completion", "cancelled", "priority", "repeat", "onCompletion"}
+// tasksKeys are the Tasks plugin's own Dataview-format fields besides id,
+// dependsOn, created and priority. An extra field with one of these keys (or
+// an emoji date) goes after id, where Tasks reads it; any other extra goes
+// before id, so it never stops Tasks' parse short of the id.
+var tasksKeys = []string{"start", "scheduled", "due", "completion", "cancelled", "repeat", "onCompletion"}
 
 // Item is one queue line. Owner "" is unowned; Links holds only the keys
-// given. Created is the date the item was filed (YYYY-MM-DD). Base is the
-// branch its work lands on, Owns the paths its worker owns and Transcript
+// given. Created is the date the item was filed (YYYY-MM-DD) and Priority
+// one of Priorities, or "" for none. Base is the
+// branch its work lands on and Transcript
 // the absolute path of the worker transcript holding its brief and report.
 // Origin is the repository the session that filed the item ran in;
 // Repos are the repositories one item's work spans. Resolution is set on a
@@ -113,15 +134,19 @@ type Item struct {
 	Agent, Origin                 string
 	Repos                         []string
 	Base                          string
-	Owns                          []string
 	Transcript                    string
 	Created                       string
+	Priority                      string
 	Resolution                    string
 	Extra                         []string
 }
 
+// IDPattern is an item id, prefix-n, unanchored: the prefix is group 1 and n
+// group 2.
+const IDPattern = `([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9]+)`
+
 var (
-	idRe     = regexp.MustCompile(`^([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9]+)$`)
+	idRe     = regexp.MustCompile(`^` + IDPattern + `$`)
 	prefixRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	tokenRe  = regexp.MustCompile(`^[^\s\[\]()\\]+$`)
 	keyRe    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
@@ -129,16 +154,101 @@ var (
 	linkRe   = regexp.MustCompile(`^[^\[\]|#^\r\n]+$`)
 	pathRe   = regexp.MustCompile(`^[^,\[\]\\\r\n]+$`)
 	dateRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	// tagRe is a tag in one of the queue's namespaces at the end of a line.
-	tagRe = regexp.MustCompile(`(?:^|\s)(#((?i:queue|owner))/(\S*))$`)
-	// bodyLinkRe is the body link at the end of the text; bodyLinkTail the
-	// same after its opening parenthesis, as Escape sees it.
-	bodyLinkRe   = regexp.MustCompile(`(?:^|\s)(\(\[\[([^\[\]|#^\r\n]+)\|` + bodyLabel + `\]\]\))$`)
+	// bodyLinkTail is the body link after its opening parenthesis, as Escape
+	// sees it.
 	bodyLinkTail = regexp.MustCompile(`^\[\[[^\[\]|#^\r\n]+\|` + bodyLabel + `\]\]\)$`)
-	// emojiDateRe is a Tasks emoji-format date at the end of the line: done,
-	// cancelled, due, scheduled, start, created.
-	emojiDateRe = regexp.MustCompile(`(?:^|\s)((?:✅|❌|📅|⏳|🛫|➕) \d{4}-\d{2}-\d{2})$`)
 )
+
+// The fields at the end of a line are read by scanning back from its end:
+// Go's regexp has no end anchor it can start from, so a pattern ending in $
+// tries every position of a long line, once for each field it ends in.
+
+// spaceBytes are the bytes of RE2's \s, which the line grammar's
+// separators are.
+const spaceBytes = "\t\n\f\r "
+
+func isSpace(c byte) bool { return strings.IndexByte(spaceBytes, c) >= 0 }
+
+// startsToken reports whether s[i] starts the line or follows whitespace.
+func startsToken(s string, i int) bool { return i == 0 || isSpace(s[i-1]) }
+
+// isDate reports whether s is YYYY-MM-DD in ASCII digits.
+func isDate(s string) bool {
+	if len(s) != len("2006-01-02") {
+		return false
+	}
+	for i := range len(s) {
+		if i == 4 || i == 7 {
+			if s[i] != '-' {
+				return false
+			}
+		} else if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// tailEmojiDate is a Tasks emoji-format date that ends s (done, cancelled,
+// due, scheduled, start or created: the emoji, a space and the date), after
+// whitespace or at its start, or "".
+func tailEmojiDate(s string) string {
+	const n = len(" 2006-01-02")
+	if len(s) <= n || s[len(s)-n] != ' ' || !isDate(s[len(s)-n+1:]) {
+		return ""
+	}
+	r, size := utf8.DecodeLastRuneInString(s[:len(s)-n])
+	start := len(s) - n - size
+	if !strings.ContainsRune(dateEmoji, r) || !startsToken(s, start) {
+		return ""
+	}
+	return s[start:]
+}
+
+// tailPriority is a Tasks priority emoji that ends s, with the optional
+// variation selector Tasks also reads, after whitespace or at its start, and
+// the emoji; "" when there is none.
+func tailPriority(s string) (string, rune) {
+	head := strings.TrimSuffix(s, "\uFE0F")
+	r, size := utf8.DecodeLastRuneInString(head)
+	start := len(head) - size
+	if !slices.Contains(priorityEmoji, r) || !startsToken(s, start) {
+		return "", 0
+	}
+	return s[start:], r
+}
+
+// tailTag is the tag in one of the queue's namespaces that ends s, after
+// whitespace or at its start (#<namespace>/<rest>, the namespace in any
+// case), its namespace in lower case and its rest; "" when there is none.
+func tailTag(s string) (raw, ns, rest string) {
+	raw = s[strings.LastIndexAny(s, spaceBytes)+1:]
+	const n = len("#queue/")
+	if len(raw) < n || raw[0] != '#' || raw[n-1] != '/' {
+		return "", "", ""
+	}
+	for key := range tagKeys {
+		if strings.EqualFold(raw[1:n-1], key) {
+			return raw, key, raw[n:]
+		}
+	}
+	return "", "", ""
+}
+
+// tailBodyLink is the body link that ends s, "([[<note>|notes]])" after
+// whitespace or at its start, and its note; "" when there is none.
+func tailBodyLink(s string) (raw, note string) {
+	head, ok := strings.CutSuffix(s, "|"+bodyLabel+"]])")
+	if !ok {
+		return "", ""
+	}
+	i := strings.LastIndexAny(head, "[]|#^\r\n") + 1
+	start := i - len("([[")
+	if i == len(head) || start < 0 || head[start:i] != "([[" || !startsToken(s, start) {
+		return "", ""
+	}
+	return s[start:], head[i:]
+}
 
 // ItemShaped reports whether line has an item's shape, a task checkbox at the
 // start of the line ("- [<char>] ..."), whether or not it parses.
@@ -155,16 +265,28 @@ func ItemShaped(line string) bool {
 	return rest == "]" || strings.HasPrefix(rest, "] ")
 }
 
-// rawIDRe is an id written as a field, whatever surrounds it: [id:: x],
-// (id:: x), or the Tasks emoji form 🆔 x.
-var rawIDRe = regexp.MustCompile(`(?:[\[(]\s*id\s*::\s*|🆔\s*)([a-z0-9]+(?:-[a-z0-9]+)*-[0-9]+)`)
+// RawIDPattern is an id written as a field, whatever surrounds it:
+// [id:: x], (id:: x), or the Tasks emoji form 🆔 x; the id is group 1.
+const RawIDPattern = `(?:[\[(]\s*id\s*::\s*|🆔\s*)([a-z0-9]+(?:-[a-z0-9]+)*-[0-9]+)`
+
+// rawIDAt is RawIDPattern anchored where a match may start.
+var rawIDAt = regexp.MustCompile(`^` + RawIDPattern)
 
 // IDsIn are the ids text writes as an id field, in order, read from the
-// text alone so a line no grammar parses still counts.
+// text alone so a line no grammar parses still counts. They are the matches
+// of RawIDPattern; a match starts only at [, ( or the emoji's first byte, so
+// only those bytes are tried, which an unanchored search of a whole queue
+// note would try at every byte.
 func IDsIn(text string) []string {
 	var out []string
-	for _, m := range rawIDRe.FindAllStringSubmatch(text, -1) {
-		out = append(out, m[1])
+	for s := 0; s < len(text); s++ {
+		if c := text[s]; c != '[' && c != '(' && c != "🆔"[0] {
+			continue
+		}
+		if m := rawIDAt.FindStringSubmatchIndex(text[s:]); m != nil {
+			out = append(out, text[s+m[2]:s+m[3]])
+			s += m[1] - 1
+		}
 	}
 	return out
 }
@@ -206,7 +328,7 @@ func ValidOwner(s string) bool { return ownerRe.MatchString(s) && s != Unowned }
 // ValidBodyLink reports whether s can stand as a body link's target.
 func ValidBodyLink(s string) bool { return linkRe.MatchString(s) && strings.TrimSpace(s) == s }
 
-// ValidPath reports whether s can stand in an owns list.
+// ValidPath reports whether s can stand as a transcript path.
 func ValidPath(s string) bool { return pathRe.MatchString(s) && strings.TrimSpace(s) == s }
 
 // ValidRepo reports whether s can stand in a comma list of repositories.
@@ -263,7 +385,7 @@ var emojiDateTail = regexp.MustCompile(`^ *\d{4}-\d{2}-\d{2}`)
 // parser would read as something other than text: a backslash; a [ or ( that
 // opens a Dataview field (a "::" follows it before its own closing bracket);
 // the "::" of a leading unbracketed "key:: value"; a Tasks date emoji
-// followed by a date; the # of a tag in the queue's own namespaces (#queue,
+// followed by a date; a Tasks priority emoji that ends the text; the # of a tag in the queue's own namespaces (#queue,
 // #owner and their children, in any case); and the ( of a trailing
 // "([[note|notes]])" that would read as the body link. Ordinary brackets,
 // parentheses, links and other tags stay as typed.
@@ -282,6 +404,7 @@ func Escape(text string) string {
 			r == '(' && opensField(rest, ')'),
 			i == leading,
 			strings.ContainsRune(dateEmoji, r) && emojiDateTail.MatchString(rest),
+			slices.Contains(priorityEmoji, r) && unicode.IsSpace(prev) && (rest == "" || rest == "\uFE0F"),
 			r == '#' && unicode.IsSpace(prev) && reservedTag(rest),
 			r == '(' && unicode.IsSpace(prev) && bodyLinkTail.MatchString(rest):
 			sb.WriteByte('\\')
@@ -389,18 +512,24 @@ func (it Item) Validate() error {
 			return fmt.Errorf("repos %q must each be %s, without a comma or @", r, TokenRule)
 		}
 	}
-	for _, p := range it.Owns {
-		if !ValidPath(p) {
-			return fmt.Errorf("owns %q must each be %s", p, PathRule)
-		}
-	}
 	if it.Created != "" && !dateRe.MatchString(it.Created) {
 		return fmt.Errorf("created %q is not a YYYY-MM-DD date", it.Created)
 	}
+	if err := CheckPriority(it.Priority); err != nil {
+		return err
+	}
 	for _, x := range it.Extra {
-		if f, ok := lastField(x); !ok || f.raw != x || f.key != "" && owned(f.key) || strings.HasPrefix(x, createdEmoji) {
+		if f, ok := lastField(x); !ok || f.raw != x || f.key != "" && (owned(f.key) || slices.Contains(retiredKeys, f.key)) || strings.HasPrefix(x, createdEmoji) {
 			return fmt.Errorf("extra field %q is not one inline field the queue does not own", x)
 		}
+	}
+	return nil
+}
+
+// CheckPriority refuses a priority that is neither "" nor one of Priorities.
+func CheckPriority(p string) error {
+	if p != "" && !slices.Contains(Priorities, p) {
+		return fmt.Errorf("priority %q is not one of %s", p, strings.Join(Priorities, ", "))
 	}
 	return nil
 }
@@ -421,10 +550,16 @@ func OneLine(name, s string) error {
 	return nil
 }
 
+// retiredKeys are fields the queue once wrote and no longer models. Parse
+// reads and drops them, so a line that carries one still parses and the
+// item's next write leaves it out; an extra field may not use one, since
+// Parse would drop it and break Parse(Format(it)) == it.
+var retiredKeys = []string{"owns"}
+
 // owned reports whether the queue owns field key.
 func owned(key string) bool {
 	switch key {
-	case "agent", "origin", "repos", "base", "owns", "transcript", "body", "resolution", idKey, dependsOnKey, createdKey:
+	case "agent", "origin", "repos", "base", "transcript", "body", "resolution", idKey, dependsOnKey, createdKey, priorityKey:
 		return true
 	}
 	return slices.Contains(LinkKeys, key)
@@ -453,7 +588,6 @@ func Format(it Item) string {
 		field(k, it.Links[k])
 	}
 	field("base", it.Base)
-	field("owns", strings.Join(it.Owns, ","))
 	field("transcript", it.Transcript)
 	if it.BodyLink == "" {
 		field("body", it.Body)
@@ -470,6 +604,7 @@ func Format(it Item) string {
 	field(idKey, it.ID)
 	field(dependsOnKey, strings.Join(it.BlockedBy, ","))
 	field(createdKey, it.Created)
+	field(priorityKey, it.Priority)
 	for _, x := range after {
 		sb.WriteString(sep + x)
 	}
@@ -513,6 +648,9 @@ func Parse(line string) (it Item, ok bool) {
 		if f.key == "" && strings.HasPrefix(f.raw, createdEmoji) {
 			f.key, f.value = createdKey, strings.TrimSpace(strings.TrimPrefix(f.raw, createdEmoji))
 		}
+		if !f.tag && slices.Contains(retiredKeys, f.key) {
+			continue
+		}
 		if f.key == "" || !f.tag && !owned(f.key) {
 			it.Extra = append(it.Extra, f.raw)
 			continue
@@ -534,12 +672,12 @@ func Parse(line string) (it Item, ok bool) {
 			it.Repos = SplitList(f.value)
 		case "base":
 			it.Base = f.value
-		case "owns":
-			it.Owns = SplitList(f.value)
 		case "transcript":
 			it.Transcript = f.value
 		case createdKey:
 			it.Created = f.value
+		case priorityKey:
+			it.Priority = f.value
 		case "body":
 			it.Body = f.value
 		case "resolution":
@@ -555,12 +693,12 @@ func Parse(line string) (it Item, ok bool) {
 			it.Links[f.key] = f.value
 		}
 	}
-	if m := bodyLinkRe.FindStringSubmatch(rest); m != nil {
+	if raw, note := tailBodyLink(rest); raw != "" {
 		if seen["body"] {
 			return Item{}, false
 		}
-		it.BodyLink = m[2]
-		rest = strings.TrimRight(rest[:len(rest)-len(m[1])], " \t")
+		it.BodyLink = note
+		rest = strings.TrimRight(rest[:len(rest)-len(raw)], " \t")
 	}
 	it.Text = Unescape(rest)
 	if it.Validate() != nil {
@@ -570,7 +708,8 @@ func Parse(line string) (it Item, ok bool) {
 }
 
 // inline is one field at the end of a line: a Dataview inline field
-// ([key:: value] or (key:: value)), a Tasks emoji date (key ""), or a tag in
+// ([key:: value] or (key:: value)), a Tasks emoji date (key ""), a Tasks
+// priority emoji (key priority, value its level), or a tag in
 // one of the queue's namespaces (tag set, key the field it carries).
 type inline struct {
 	raw, key, value string
@@ -580,17 +719,20 @@ type inline struct {
 // lastTag reads a tag in one of the queue's namespaces that ends s, as the
 // field it carries: #queue/<kind> is kind and #owner/<owner> is owner.
 func lastTag(s string) (inline, bool) {
-	m := tagRe.FindStringSubmatch(s)
-	if m == nil {
+	raw, ns, rest := tailTag(s)
+	if raw == "" {
 		return inline{}, false
 	}
-	return inline{raw: m[1], key: tagKeys[strings.ToLower(m[2])], value: m[3], tag: true}, true
+	return inline{raw: raw, key: tagKeys[ns], value: rest, tag: true}, true
 }
 
 // lastField reads the field that ends s, after whitespace or at its start.
 func lastField(s string) (inline, bool) {
-	if m := emojiDateRe.FindStringSubmatch(s); m != nil && !escapedAt(s, len(s)-len(m[1])) {
-		return inline{raw: m[1]}, true
+	if raw := tailEmojiDate(s); raw != "" && !escapedAt(s, len(s)-len(raw)) {
+		return inline{raw: raw}, true
+	}
+	if raw, r := tailPriority(s); raw != "" {
+		return inline{raw: raw, key: priorityKey, value: Priorities[slices.Index(priorityEmoji, r)]}, true
 	}
 	end := len(s) - 1
 	if end < 0 || (s[end] != ']' && s[end] != ')') || escapedAt(s, end) {

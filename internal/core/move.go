@@ -87,7 +87,7 @@ func MoveDoc(v *Vault, a MoveArgs) *jsonx.Obj {
 	case err != nil:
 		return failNext("move failed: "+err.Error(), Call("move_doc", "doc_id", d.DocID, "to", a.To)+" again once the error is fixed")
 	}
-	v.Loader.Index(true)
+	v.Loader.Invalidate()
 	out := jsonx.New("ok", true, "doc_id", d.DocID, "from", from, "to", to)
 	if a.WithFolder {
 		out.Set("folder", jsonx.New("from", path.Dir(from), "to", path.Dir(to)))
@@ -97,7 +97,7 @@ func MoveDoc(v *Vault, a MoveArgs) *jsonx.Obj {
 	if len(skipped) > 0 {
 		out.Set("skipped_restricted", skipped)
 	}
-	v.Loader.Index(true)
+	v.Loader.Invalidate()
 	if len(failed) > 0 {
 		out.Set("failed", failed)
 		out.Set("repairs", repairs)
@@ -239,11 +239,4 @@ func newProblems(v *Vault, d *vault.Doc, from, to string) []string {
 		}
 	}
 	return out
-}
-
-func orNone(v any) any {
-	if v == nil {
-		return ""
-	}
-	return v
 }

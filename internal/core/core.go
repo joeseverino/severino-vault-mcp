@@ -9,9 +9,11 @@ package core
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/config"
@@ -188,7 +190,7 @@ func findRelevance(v *Vault, q string, limit int, keep query.Keep, filtered bool
 	if matches := quickIndexMatches(v.Loader.Index(false), q, 3); len(matches) > 0 {
 		resp.Set("quick_index_matches", matches)
 		if topDocID == "" || matches[0].Str("target_doc_id") == topDocID {
-			resp.Set("recommended", jsonx.New("source", "vault://"+v.Name+"/quick-index").Merge(matches[0]))
+			resp.Set("recommended", jsonx.New("source_doc_id", QuickIndexDocID).Merge(matches[0]))
 		}
 	}
 	return resp
@@ -224,7 +226,7 @@ var HitFields = append(append(typed("score", tInt), metaFields...), append(typed
 
 // metaFields are a doc's frontmatter as hits and read_doc carry it.
 var metaFields = typed("doc_id", tStr, "title", tStr, "doc_type", tStr, "system", tStr, "environment", tStr,
-	"status", tStr, "sensitivity", tStr, "obsidian_path", tStr, "tags", tList, "last_reviewed", tOptStr)
+	"status", tStr, "sensitivity", tStr, "relative_path", tStr, "tags", tList, "last_reviewed", tOptStr)
 
 // leanHit is a hit by default: enough to pick one and read its section.
 // heading is the last part of heading_path; section stays because
@@ -234,7 +236,7 @@ var metaFields = typed("doc_id", tStr, "title", tStr, "doc_type", tStr, "system"
 var leanHit = mustMask(HitFields, "doc_id", "title", "heading_path", "section", "section_summary", "score", "missing_words")
 
 // findEnvelope is what a masked find keeps around its hits.
-var findEnvelope = []string{"ok", "error", "mode", "filters", "fallback", "match_count", "words", "ranking", "exact_match", "recommended", "hits", "truncated", "next_steps"}
+var findEnvelope = []string{"ok", "error", "by", "filters", "fallback", "match_count", "words", "ranking", "exact_match", "recommended", "hits", "truncated", "next_steps"}
 
 // Keep is the doc filter System and Project describe; nil when neither is set.
 func (a FindArgs) Keep() query.Keep {
@@ -323,7 +325,7 @@ func Find(v *Vault, q string, a FindArgs) *jsonx.Obj {
 		return failNext(fmt.Sprintf("unknown mode %q; one of %s", a.By, strings.Join(FindModes, ", ")),
 			Call("find", "query", q, "by", FindModes[0]))
 	}
-	out := jsonx.New("vault", v.Name, "mode", a.By)
+	out := jsonx.New("vault", v.Name, "by", a.By)
 	if f := a.filters(); len(f.Keys()) > 0 {
 		out.Set("filters", f)
 	}
@@ -334,14 +336,18 @@ func Find(v *Vault, q string, a FindArgs) *jsonx.Obj {
 	if n, _ := out.Get("match_count"); n == 0 {
 		steer(out, v.emptyFind(q, a)...)
 	}
+	if !out.Failed() {
+		itemLookup(out, q)
+	}
 	if m != nil {
 		out = keepOnly(out, findEnvelope...)
 		if rec, ok := out.Get("recommended"); ok {
 			// The quick index's row: what to run, and the doc it points at.
 			out.Set("recommended", keepOnly(rec.(*jsonx.Obj), "intent", "command", "target_doc_id"))
 		}
-		// A sensitive hit's advisory travels with it whatever the mask.
-		cutEach(out, "hits", m.with("advisory"))
+		// A hit keeps what names it, and a sensitive hit its advisory, whatever
+		// the mask: a hit without its doc_id cannot be read.
+		cutEach(out, "hits", m.with("doc_id", "title", "advisory"))
 	}
 	budget(out, q, a)
 	return out
@@ -440,12 +446,34 @@ func narrow(base *jsonx.Obj, d *vault.Doc, refs []string, available []*jsonx.Obj
 
 // outline is the doc's sections in order, each with the size in characters
 // of what reading it by its slug returns, so a caller can pick the part it
-// needs before paying for it.
+// needs before paying for it. A run of consecutive parts of one heading is
+// one entry: the section is the first part's slug, with parts, first_part,
+// last_part, first_position, last_position (1-based, as read_doc's sections
+// accepts) and the run's total chars, so a heading split into hundreds of
+// parts costs one entry.
 func outline(d *vault.Doc) []*jsonx.Obj {
+	all := sections.Outline(d.Body)
 	out := []*jsonx.Obj{}
-	for _, e := range sections.Outline(d.Body) {
-		out = append(out, jsonx.New("section", e.Section.Slug, "heading_path", e.Section.HeadingPath,
-			"chars", utf8.RuneCountInString(e.Target.Span(d.Body))))
+	for i := 0; i < len(all); {
+		e := all[i]
+		next := i + 1
+		chars := utf8.RuneCountInString(e.Target.Span(d.Body))
+		if e.Section.Part > 0 {
+			base := strings.TrimSuffix(e.Section.HeadingPath, fmt.Sprintf(" (part %d)", e.Section.Part))
+			for next < len(all) && all[next].Section.Part > 0 && strings.TrimSuffix(all[next].Section.HeadingPath, fmt.Sprintf(" (part %d)", all[next].Section.Part)) == base {
+				chars += utf8.RuneCountInString(all[next].Target.Span(d.Body))
+				next++
+			}
+			if next-i > 1 {
+				out = append(out, jsonx.New("section", e.Section.Slug, "heading_path", base, "parts", next-i,
+					"first_part", e.Section.Slug, "last_part", all[next-1].Section.Slug,
+					"first_position", i+1, "last_position", next, "chars", chars))
+				i = next
+				continue
+			}
+		}
+		out = append(out, jsonx.New("section", e.Section.Slug, "heading_path", e.Section.HeadingPath, "chars", chars))
+		i = next
 	}
 	return out
 }
@@ -481,6 +509,9 @@ func bound(base *jsonx.Obj, d *vault.Doc) *jsonx.Obj {
 		}
 	}
 	var steps []string
+	if step, ok := logStep(d); ok {
+		steps = append(steps, step)
+	}
 	if omitted > 0 {
 		steps = append(steps, Call("read_doc", "doc_id", d.DocID, "fields", []string{"outline"})+
 			fmt.Sprintf(" for the full outline: %d more sections are not listed here", omitted))
@@ -501,49 +532,139 @@ func bound(base *jsonx.Obj, d *vault.Doc) *jsonx.Obj {
 	return steer(base, steps...)
 }
 
+// headingStamp is an ISO 8601 date-time in a heading: a calendar date, T or
+// a space, a clock time to the minute or finer, and an optional zone. A date
+// alone is no stamp: people title sections by day, while an appender stamps
+// each entry with the moment it wrote it.
+var headingStamp = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?\b`)
+
+// stampLayouts parse a headingStamp match once its separator is T and its
+// decimal mark a dot.
+var stampLayouts = []string{"2006-01-02T15:04", "2006-01-02T15:04:05.999999999", "2006-01-02T15:04Z07:00",
+	"2006-01-02T15:04:05.999999999Z07:00", "2006-01-02T15:04Z0700", "2006-01-02T15:04:05.999999999Z0700",
+	"2006-01-02T15:04Z07", "2006-01-02T15:04:05.999999999Z07"}
+
+// stamped splits a heading into its text without the stamp and the stamp's
+// time; ok is false for a heading with no valid stamp.
+func stamped(heading string) (stem string, at time.Time, ok bool) {
+	loc := headingStamp.FindStringIndex(heading)
+	if loc == nil {
+		return "", time.Time{}, false
+	}
+	raw := strings.NewReplacer(" ", "T", ",", ".").Replace(heading[loc[0]:loc[1]])
+	for _, layout := range stampLayouts {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return pystr.Strip(heading[:loc[0]]) + "\x00" + pystr.Strip(heading[loc[1]:]), t, true
+		}
+	}
+	return "", time.Time{}, false
+}
+
+// newestEntry is an append-only doc's newest entry: the block of its last
+// H2, when that H2 and each H2 right before it carry one heading text
+// stamped with an ISO 8601 date-time, the stamps in time order, and an H2
+// that is no entry (a brief, a summary) comes before them. ok is false for
+// any other doc.
+//
+// A doc that only looks dated is safe here: its read still says truncated,
+// lists every section in the outline with its size, and names the call for
+// the whole body, so a misread costs one call, as the 20,000-character bound
+// does. A section run whose stamps go back in time is a newest-first log or
+// no log at all, and reads as before.
+func newestEntry(d *vault.Doc) (sections.Target, bool) {
+	var h2 []sections.Heading
+	for _, h := range sections.Headings(d.Body) {
+		if h.Level == 2 {
+			h2 = append(h2, h)
+		}
+	}
+	if len(h2) < 2 {
+		return sections.Target{}, false
+	}
+	last := h2[len(h2)-1]
+	stem, newest, ok := stamped(last.Text)
+	if !ok {
+		return sections.Target{}, false
+	}
+	first, later := len(h2)-1, newest
+	for ; first > 0; first-- {
+		s, at, ok := stamped(h2[first-1].Text)
+		if !ok || s != stem {
+			break
+		}
+		if at.After(later) {
+			return sections.Target{}, false
+		}
+		later = at
+	}
+	if first == 0 {
+		return sections.Target{}, false
+	}
+	for _, t := range sections.Targets(d.Body, last.Text) {
+		if t.Line == last.Line {
+			return t, true
+		}
+	}
+	return sections.Target{}, false
+}
+
+// entryRead answers a bare read of an append-only doc with its newest entry,
+// the doc's lead and its outline, and steers the caller to the rest: the
+// section before the entry, or the whole body.
+func entryRead(base *jsonx.Obj, d *vault.Doc, t sections.Target) *jsonx.Obj {
+	text := t.Span(d.Body)
+	name := t.Name()
+	if whole := sections.Slugify(t.Path); len(sections.Address(d.Body, whole)) == 1 && sections.Address(d.Body, whole)[0].Start == t.Start {
+		// A heading split into parts reads whole by its own slug, where the
+		// first part's slug reads that part alone.
+		name = whole
+	}
+	base.Delete("body")
+	base.Set("truncated", true)
+	leadText := lead(d)
+	base.Set("lead", leadText)
+	base.Set("sections", []*jsonx.Obj{jsonx.New("section", name, "heading_path", t.Path, "body", text)})
+	condensed, omitted := boundedOutline(d, BoundedAnswerChars-utf8.RuneCountInString(leadText))
+	base.Set("outline", condensed)
+	var steps []string
+	if step, ok := logStep(d); ok {
+		steps = append(steps, step)
+	}
+	var before string
+	for _, h := range sections.Headings(d.Body) {
+		if h.Level == 2 && h.Line < t.Line {
+			before = h.Text
+		}
+	}
+	steps = append(steps, Call("read_doc", "doc_id", d.DocID, "sections", []string{before})+
+		" for the section before the newest entry, or name any other from outline by slug, heading path or 1-based position")
+	if omitted > 0 {
+		steps = append(steps, Call("read_doc", "doc_id", d.DocID, "fields", []string{"outline"})+
+			fmt.Sprintf(" for the full outline: %d more sections are not listed here", omitted))
+	}
+	steps = append(steps, Call("read_doc", "doc_id", d.DocID, "fields", []string{"body"})+
+		fmt.Sprintf(" for the whole body, %d characters", utf8.RuneCountInString(d.Body)))
+	return steer(base, steps...)
+}
+
 // BoundedAnswerChars is the most a bounded read's lead and outline take
 // together, measured as compact JSON: a doc with hundreds of sections
 // answers in about as much as a short runbook.
 const BoundedAnswerChars = 8_000
 
 // boundedOutline is the outline a bounded read returns, within budget
-// characters. A run of consecutive parts of one heading is one entry: the
-// section is the first part's slug, with parts, first_part, last_part,
-// first_position, last_position (1-based, as read_doc's sections accepts)
-// and the run's total chars. Entries past the budget are left out and
-// counted.
+// characters. Entries past the budget are left out and counted.
 func boundedOutline(d *vault.Doc, budget int) (entries []*jsonx.Obj, omitted int) {
-	all := sections.Outline(d.Body)
+	all := outline(d)
 	used := 0
-	for i := 0; i < len(all); {
-		e := all[i]
-		var o *jsonx.Obj
-		next := i + 1
-		chars := utf8.RuneCountInString(e.Target.Span(d.Body))
-		if e.Section.Part > 0 {
-			base := strings.TrimSuffix(e.Section.HeadingPath, fmt.Sprintf(" (part %d)", e.Section.Part))
-			for next < len(all) && all[next].Section.Part > 0 && strings.TrimSuffix(all[next].Section.HeadingPath, fmt.Sprintf(" (part %d)", all[next].Section.Part)) == base {
-				chars += utf8.RuneCountInString(all[next].Target.Span(d.Body))
-				next++
-			}
-			if next-i > 1 {
-				o = jsonx.New("section", e.Section.Slug, "heading_path", base, "parts", next-i,
-					"first_part", e.Section.Slug, "last_part", all[next-1].Section.Slug,
-					"first_position", i+1, "last_position", next, "chars", chars)
-			}
-		}
-		if o == nil {
-			o = jsonx.New("section", e.Section.Slug, "heading_path", e.Section.HeadingPath, "chars", chars)
-		}
+	for i, o := range all {
 		used += len(jsonx.Compact(o)) + 1
 		if used > budget {
-			omitted = len(all) - i
-			break
+			return entries, len(all) - i
 		}
 		entries = append(entries, o)
-		i = next
 	}
-	return entries, omitted
+	return entries, 0
 }
 
 // lead is the text before the doc's first section heading, up to leadChars
@@ -572,9 +693,12 @@ type ReadArgs struct {
 }
 
 // DocFields are the fields read_doc can return. outline is the doc's
-// sections, slug, heading path and size, without their text.
+// sections, slug, heading path and size, without their text; a split
+// heading's run of parts adds parts, first_part, last_part, first_position
+// and last_position.
 var DocFields = append(append(typed("vault", tStr), metaFields...),
-	Field{Name: "body", Type: tStr}, list("outline", typed("section", tStr, "heading_path", tStr, "chars", tInt)))
+	Field{Name: "body", Type: tStr}, list("outline", typed("section", tStr, "heading_path", tStr, "chars", tInt,
+		"parts", tInt, "first_part", tStr, "last_part", tStr, "first_position", tInt, "last_position", tInt)))
 
 // leanDoc is read_doc by default: the body, and the frontmatter an agent acts
 // on (whether the doc is current and how old its review is).
@@ -658,35 +782,29 @@ func release(base *jsonx.Obj, d *vault.Doc, refs []string, advisory string, boun
 		return narrow(base, d, refs, entries)
 	}
 	if bounded {
+		// An append-only doc reads as its newest entry, when that answer is
+		// the shorter: a doc of one entry and little else reads whole.
+		if t, ok := newestEntry(d); ok && utf8.RuneCountInString(t.Span(d.Body)) <= BoundedBodyChars {
+			whole := base.Clone()
+			whole.Delete("outline")
+			if e := entryRead(base.Clone(), d, t); len(jsonx.Compact(e)) < len(jsonx.Compact(whole)) {
+				return e
+			}
+		}
 		return bound(base, d)
 	}
 	return base
 }
 
-// RenderDoc is a doc's markdown resource view, gated without unlock.
-func RenderDoc(v *Vault, docID string) string {
-	if f := v.Unreadable(); f != nil {
-		return "# Vault Unreadable\n\n" + f.Str("error") + "\n"
-	}
-	d, _, why := resolveDoc(v.Loader.Index(false), docID)
-	if d == nil {
-		if len(why.paths) > 0 {
-			var lines []string
-			for _, p := range why.paths {
-				lines = append(lines, "- `"+p+"`")
-			}
-			return "# Duplicate Vault Doc ID\n\n`" + docID + "` is used by multiple indexed documents:\n\n" + strings.Join(lines, "\n") + "\n"
-		}
-		return "# Vault Doc Not Found\n\n" + why.msg + "\n"
-	}
-	if !gate.Releasable(d.Sensitivity) {
-		return fmt.Sprintf("# %s\n\n%s\n\n- doc_id: `%s`\n- path: `%s`\n- system: `%s`\n- sensitivity: `%s`\n",
-			d.Title, gate.Advisory(d.Sensitivity, false), d.DocID, d.RelativePath, d.System, d.Sensitivity)
-	}
-	return d.Body
-}
+// SetDocIDHelp is set_frontmatter's doc_id argument on every surface.
+const SetDocIDHelp = "Without relative_path, the doc to edit: " + DocRef + ". With relative_path naming a file without frontmatter, " +
+	"the id it is registered under; fixed once set."
 
-// SetFrontmatter creates or updates a doc's frontmatter.
+// SetFrontmatter creates or updates a doc's frontmatter. relativePath names
+// a registered doc as every tool names one, and a file without frontmatter
+// yet by its vault path, so a doc_id in c then registers that file under it.
+// Without relativePath, c's doc_id is the reference instead: it must name a
+// registered doc, and is no change to it.
 func SetFrontmatter(v *Vault, relativePath string, c write.Changes) *jsonx.Obj {
 	if f := v.Unreadable(); f != nil {
 		return f
@@ -694,14 +812,27 @@ func SetFrontmatter(v *Vault, relativePath string, c write.Changes) *jsonx.Obj {
 	if v.Profile == nil {
 		return failNext("vault "+strconv.Quote(v.Name)+" has no schema profile", noProfile)
 	}
-	// A registered doc is named as every tool names one; a file without
-	// frontmatter yet has only its path.
-	d, _, why := resolveDoc(v.Loader.Index(true), relativePath)
+	ref, refKey := relativePath, "relative_path"
+	if pystr.Strip(ref) == "" {
+		ref, refKey = c.Str("doc_id"), "doc_id"
+		if pystr.Strip(ref) == "" {
+			return failNext("pass doc_id or relative_path: the doc's doc_id, title or vault path, or the vault path of a file to register",
+				Call("find", "query", "...")+" to get the doc's doc_id")
+		}
+	}
+	retry := func(id string) string { return Call("set_frontmatter", refKey, id) }
+	d, _, why := resolveDoc(v.Loader.Index(true), ref)
 	switch {
 	case d != nil:
 		relativePath = d.RelativePath
+		if refKey == "doc_id" {
+			c = c.Without("doc_id")
+		}
 	case len(why.paths) > 0 || len(why.candidates) > 0:
-		return failNext(why.msg, why.steps(relativePath, func(id string) string { return Call("set_frontmatter", "relative_path", id) })...)
+		return failNext(why.msg, why.steps(ref, retry)...)
+	case refKey == "doc_id":
+		return failNext(why.msg, append(why.steps(ref, retry),
+			Call("set_frontmatter", "relative_path", "...", "doc_id", ref)+" to register the file at that path under this doc_id")...)
 	}
 	return guide(write.SetFrontmatter(v.Loader, relativePath, c, v.Profile), v.setSteps(relativePath, c.Str("doc_id")))
 }
@@ -725,16 +856,16 @@ func TouchReviewed(v *Vault, ref string) *jsonx.Obj {
 	return write.TouchReviewed(v.Loader, ref, v.Profile)
 }
 
-// WriteDocModes are write_doc's modes; the first is the default.
-var WriteDocModes = []string{"create", "replace_section", "append_section", "delete_section", "replace_text"}
+// WriteDocActions are write_doc's actions; the first is the default.
+var WriteDocActions = []string{"create", "replace_section", "append_section", "delete_section", "replace_text"}
 
 // WriteDocArgs are write_doc's arguments. DocID is the new doc's id on
-// create and names the doc a section mode edits; New carries the rest of the
+// create and names the doc a section action edits; New carries the rest of the
 // frontmatter a create writes. Heading nil is not given; "" is the preamble,
 // the text before the first heading. OldText and NewText are replace_text's;
 // NewText nil is not given, "" removes OldText.
 type WriteDocArgs struct {
-	Mode              string
+	Action            string
 	RelativePath      string
 	DocID             string
 	Heading           *string
@@ -742,7 +873,48 @@ type WriteDocArgs struct {
 	OldText           string
 	NewText           *string
 	IncludeRestricted bool
+	NoBody            bool // the call gives no body; create needs one
 	New               write.Changes
+}
+
+// CreateRefusal is the refusal write_doc's create of a gets, every problem
+// with it at once and the one call that fixes them all, or nil when the
+// create would go through. It writes nothing.
+func CreateRefusal(v *Vault, a WriteDocArgs) *jsonx.Obj {
+	if f := v.Unreadable(); f != nil {
+		return f
+	}
+	if v.Profile == nil {
+		return failNext("vault "+strconv.Quote(v.Name)+" has no schema profile", noProfile)
+	}
+	return v.createRefusal(a, true)
+}
+
+// createRefusal is CreateRefusal for a vault known readable, with a profile.
+// Unless always, it checks the create the way the write does only when a
+// problem of its own, or a missing path or body, refuses it before the write
+// is tried, since the write runs the same checks.
+func (v *Vault) createRefusal(a WriteDocArgs, always bool) *jsonx.Obj {
+	var errs []string
+	if a.OldText != "" || a.NewText != nil {
+		errs = append(errs, `old_text and new_text only apply to action "replace_text"`)
+	}
+	if a.Heading != nil {
+		errs = append(errs, `heading only applies to the section actions; action "replace_section" edits an existing doc`)
+	}
+	if !always && len(errs) == 0 && a.RelativePath != "" && !a.NoBody {
+		return nil
+	}
+	var body *string
+	if !a.NoBody {
+		body = &a.Body
+	}
+	errs = append(write.CreateProblems(v.Loader, a.RelativePath, body, a.New.Set("doc_id", a.DocID), v.Profile), errs...)
+	if len(errs) == 0 {
+		return nil
+	}
+	msg := strings.Join(errs, "; ")
+	return failNext(msg, v.createFix(a, msg)...)
 }
 
 // WriteDoc creates a registered doc, edits one section of its body, or
@@ -759,78 +931,67 @@ func WriteDoc(v *Vault, a WriteDocArgs) *jsonx.Obj {
 	if a.Heading != nil {
 		heading = *a.Heading
 	}
-	switch a.Mode {
+	switch a.Action {
 	case "create":
-		if a.RelativePath == "" {
-			name := a.New.Str("title")
-			if name == "" {
-				name = "Doc Title"
-			}
-			return failNext(`mode "create" requires relative_path`, v.writable(name+".md"))
+		if f := v.createRefusal(a, false); f != nil {
+			return f
 		}
-		if a.OldText != "" || a.NewText != nil {
-			return failNext(`old_text and new_text only apply to mode "replace_text"`,
-				Call("write_doc", "mode", "create", "relative_path", a.RelativePath)+" without them")
-		}
-		if a.Heading != nil {
-			return failNext("heading only applies to the section modes",
-				Call("write_doc", "mode", "create", "relative_path", a.RelativePath)+" without heading",
-				Call("write_doc", "mode", "replace_section", "relative_path", a.RelativePath, "heading", heading)+" to edit an existing doc")
-		}
-		return guide(write.CreateDoc(v.Loader, a.RelativePath, a.Body, a.New.Set("doc_id", a.DocID), v.Profile), v.createSteps(a.RelativePath, a.DocID))
+		c := a.New.Set("doc_id", a.DocID)
+		r := write.CreateDoc(v.Loader, a.RelativePath, a.Body, c, v.Profile)
+		return guide(r, func(msg string) []string { return v.createFix(a, msg) })
 	case "replace_section", "append_section", "delete_section", "replace_text":
 	default:
-		return failNext(fmt.Sprintf("unknown mode %q; one of %s", a.Mode, strings.Join(WriteDocModes, ", ")),
-			Call("write_doc", "mode", WriteDocModes[0])+" or another listed mode")
+		return failNext(fmt.Sprintf("unknown action %q; one of %s", a.Action, strings.Join(WriteDocActions, ", ")),
+			Call("write_doc", "action", WriteDocActions[0])+" or another listed action")
 	}
 	target := a.DocID
 	if target == "" {
 		target = a.RelativePath
 	}
 	if !a.New.Empty() {
-		return failNext(`frontmatter fields only apply to mode "create"; change them with set_frontmatter`,
+		return failNext(`frontmatter fields only apply to action "create"; change them with set_frontmatter`,
 			Call("set_frontmatter", "relative_path", pathOf(v, a.DocID, a.RelativePath))+" with the frontmatter fields",
-			Call("write_doc", "mode", a.Mode, "doc_id", target)+" with only heading and body")
+			Call("write_doc", "action", a.Action, "doc_id", target)+" with only heading and body")
 	}
-	if a.Mode != "replace_text" && (a.OldText != "" || a.NewText != nil) {
-		return failNext(`old_text and new_text only apply to mode "replace_text"`,
-			Call("write_doc", "mode", "replace_text", "doc_id", target, "old_text", a.OldText, "new_text", "...")+" to replace one passage",
-			Call("write_doc", "mode", a.Mode, "doc_id", target)+" with only heading and body")
+	if a.Action != "replace_text" && (a.OldText != "" || a.NewText != nil) {
+		return failNext(`old_text and new_text only apply to action "replace_text"`,
+			Call("write_doc", "action", "replace_text", "doc_id", target, "old_text", a.OldText, "new_text", "...")+" to replace one passage",
+			Call("write_doc", "action", a.Action, "doc_id", target)+" with only heading and body")
 	}
-	if a.Mode == "replace_text" {
+	if a.Action == "replace_text" {
 		if f := textArgs(a, target); f != nil {
 			return f
 		}
 	} else if a.Heading == nil {
-		return failNext(fmt.Sprintf("mode %q requires heading (\"\" for the text before the first heading)", a.Mode),
+		return failNext(fmt.Sprintf("action %q requires heading (\"\" for the text before the first heading)", a.Action),
 			Call("read_doc", "doc_id", target, "fields", []string{"outline"})+" to list its headings")
 	}
-	if a.Mode == "delete_section" && a.Body != "" {
-		return failNext(`mode "delete_section" takes no body`,
-			Call("write_doc", "mode", "delete_section", "doc_id", target, "heading", heading)+" without body")
+	if a.Action == "delete_section" && a.Body != "" {
+		return failNext(`action "delete_section" takes no body`,
+			Call("write_doc", "action", "delete_section", "doc_id", target, "heading", heading)+" without body")
 	}
 	d, err, steps := registeredDoc(v, a.DocID, a.RelativePath, func(args ...any) string {
-		return Call("write_doc", append([]any{"mode", a.Mode}, args...)...)
+		return Call("write_doc", append([]any{"action", a.Action}, args...)...)
 	})
 	if d == nil && a.DocID == "" && steps == nil {
-		msg := "no registered doc at " + a.RelativePath + `; create it with mode "create", or register it with set_frontmatter`
+		msg := "no registered doc at " + a.RelativePath + `; create it with action "create", or register it with set_frontmatter`
 		if v.outsideWritable(a.RelativePath) {
 			return failNext(msg, v.writable(a.RelativePath))
 		}
-		return failNext(msg, Call("write_doc", "mode", "create", "relative_path", a.RelativePath)+" to create it",
+		return failNext(msg, Call("write_doc", "action", "create", "relative_path", a.RelativePath)+" to create it",
 			Call("set_frontmatter", "relative_path", a.RelativePath)+" with doc_id, title, doc_type and system to register an existing file")
 	}
 	if err != "" {
 		return failNext(err, steps...)
 	}
 	if d.Sensitivity == gate.Restricted {
-		retryArgs := []any{"mode", a.Mode, "doc_id", d.DocID}
+		retryArgs := []any{"action", a.Action, "doc_id", d.DocID}
 		if a.Heading != nil {
 			retryArgs = append(retryArgs, "heading", heading)
 		}
 		retry := Call("write_doc", append(retryArgs, "include_restricted", true)...)
 		same := " with the same body"
-		if a.Mode == "replace_text" {
+		if a.Action == "replace_text" {
 			same = " with the same old_text and new_text"
 		}
 		if !a.IncludeRestricted {
@@ -844,48 +1005,48 @@ func WriteDoc(v *Vault, a WriteDocArgs) *jsonx.Obj {
 		}
 	}
 	var out *jsonx.Obj
-	if a.Mode == "replace_text" {
+	if a.Action == "replace_text" {
 		return replaceTextSteps(v, d, a, write.ReplaceText(v.Loader, d.RelativePath, a.Heading, a.OldText, *a.NewText, v.Profile))
 	}
-	if a.Mode == "delete_section" {
+	if a.Action == "delete_section" {
 		out = write.DeleteSection(v.Loader, d.RelativePath, heading, v.Profile)
 	} else {
-		out = write.EditSection(v.Loader, d.RelativePath, heading, a.Body, a.Mode == "append_section", v.Profile)
+		out = write.EditSection(v.Loader, d.RelativePath, heading, a.Body, a.Action == "append_section", v.Profile)
 	}
 	if c, ok := out.Get("candidates"); ok {
 		names := vault.CoerceList(c)
 		steps := make([]string, len(names))
 		for i, n := range names {
-			steps[i] = Call("write_doc", "mode", a.Mode, "doc_id", d.DocID, "heading", n) + " with the same body"
+			steps[i] = Call("write_doc", "action", a.Action, "doc_id", d.DocID, "heading", n) + " with the same body"
 		}
 		return steer(out, steps...)
 	}
 	if s, ok := out.Get("subsections"); ok {
 		steps := []string{Call("read_doc", "doc_id", d.DocID, "sections", []string{heading}) +
-			" for the whole block, then " + Call("write_doc", "mode", a.Mode, "doc_id", d.DocID, "heading", heading) + " with a body that keeps each subsection heading"}
+			" for the whole block, then " + Call("write_doc", "action", a.Action, "doc_id", d.DocID, "heading", heading) + " with a body that keeps each subsection heading"}
 		for _, n := range vault.CoerceList(s) {
-			steps = append(steps, Call("write_doc", "mode", a.Mode, "doc_id", d.DocID, "heading", n)+" to replace only that subsection")
+			steps = append(steps, Call("write_doc", "action", a.Action, "doc_id", d.DocID, "heading", n)+" to replace only that subsection")
 		}
 		return steer(out, steps...)
 	}
-	return guide(out, v.sectionSteps(d, a.Mode))
+	return guide(out, v.sectionSteps(d, a.Action))
 }
 
 // textArgs checks replace_text's arguments before the doc is looked up.
 func textArgs(a WriteDocArgs, target string) *jsonx.Obj {
 	retry := func(args ...any) string {
-		return Call("write_doc", append([]any{"mode", "replace_text", "doc_id", target}, args...)...)
+		return Call("write_doc", append([]any{"action", "replace_text", "doc_id", target}, args...)...)
 	}
 	switch {
 	case a.Body != "":
-		return failNext(`mode "replace_text" takes old_text and new_text, not body`,
+		return failNext(`action "replace_text" takes old_text and new_text, not body`,
 			retry("old_text", "...", "new_text", "...")+" without body",
-			Call("write_doc", "mode", "replace_section", "doc_id", target, "heading", "...")+" to replace a whole section with body")
+			Call("write_doc", "action", "replace_section", "doc_id", target, "heading", "...")+" to replace a whole section with body")
 	case a.OldText == "":
-		return failNext(`mode "replace_text" requires old_text: the exact text to replace, copied from read_doc`,
+		return failNext(`action "replace_text" requires old_text: the exact text to replace, copied from read_doc`,
 			Call("read_doc", "doc_id", target)+" to copy the passage")
 	case a.NewText == nil:
-		return failNext(`mode "replace_text" requires new_text ("" removes old_text)`,
+		return failNext(`action "replace_text" requires new_text ("" removes old_text)`,
 			retry("old_text", a.OldText, "new_text", "..."))
 	case *a.NewText == a.OldText:
 		return failNext("new_text is the same as old_text; nothing to change",
@@ -899,7 +1060,7 @@ func textArgs(a WriteDocArgs, target string) *jsonx.Obj {
 // the doc's text for one that does not occur.
 func replaceTextSteps(v *Vault, d *vault.Doc, a WriteDocArgs, out *jsonx.Obj) *jsonx.Obj {
 	retry := func(args ...any) string {
-		return Call("write_doc", append([]any{"mode", "replace_text", "doc_id", d.DocID}, args...)...)
+		return Call("write_doc", append([]any{"action", "replace_text", "doc_id", d.DocID}, args...)...)
 	}
 	if c, ok := out.Get("candidates"); ok {
 		var steps []string
@@ -909,7 +1070,7 @@ func replaceTextSteps(v *Vault, d *vault.Doc, a WriteDocArgs, out *jsonx.Obj) *j
 		return steer(out, steps...)
 	}
 	if !out.Failed() || !out.Has("count") {
-		return guide(out, v.sectionSteps(d, a.Mode))
+		return guide(out, v.sectionSteps(d, a.Action))
 	}
 	read := Call("read_doc", "doc_id", d.DocID)
 	if a.Heading != nil {

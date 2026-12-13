@@ -110,8 +110,6 @@ func TestTouchingAHeldItemWarnsWhoHoldsIt(t *testing.T) {
 	}
 }
 
-// Every new item carries the date it was filed; a worker's item carries the
-// branch its work lands on and the paths it owns, and list returns them.
 func TestAnItemCarriesItsTranscriptPath(t *testing.T) {
 	root, v := queueVault(t)
 	path := "/Users/example/.claude/projects/p/agent-a1.jsonl"
@@ -132,30 +130,25 @@ func TestAnItemCarriesItsTranscriptPath(t *testing.T) {
 	}
 }
 
-func TestAnItemCarriesItsCreatedDateBaseAndOwns(t *testing.T) {
+// Every new item carries the date it was filed; a worker's item carries the
+// branch its work lands on, and list returns them.
+func TestAnItemCarriesItsCreatedDateAndBase(t *testing.T) {
 	root, v := queueVault(t)
-	id := add(t, v, "Example Tracker", "delegated", "Build it", func(a *core.QueueArgs) {
-		a.Agent, a.Base, a.Owns = "a1", new("feat/store"), []string{"internal/queue,docs/Work Queue.md", "internal/core"}
-	})
+	id := add(t, v, "Example Tracker", "delegated", "Build it", func(a *core.QueueArgs) { a.Agent, a.Base = "a1", new("feat/store") })
 	if note := tk.Read(t, filepath.Join(root, trackerQueue)); !strings.Contains(note,
-		"[base:: feat/store]  [owns:: internal/queue,docs/Work Queue.md,internal/core]  [id:: "+id+"]"+filed+"\n") {
+		"[base:: feat/store]  [id:: "+id+"]"+filed+"\n") {
 		t.Fatal(note)
 	}
-	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Agent: "a1", Fields: []string{"id", "created", "base", "owns"}}))
-	if got := jsonx.Compact(tk.Get(r, "items")); got != `[{"id":"`+id+`","base":"feat/store","owns":["internal/queue","docs/Work Queue.md","internal/core"],"created":"2026-10-22"}]` {
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Agent: "a1", Fields: []string{"id", "created", "base"}}))
+	if got := jsonx.Compact(tk.Get(r, "items")); got != `[{"id":"`+id+`","base":"feat/store","created":"2026-10-22"}]` {
 		t.Fatal(got)
 	}
-	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: id, Base: new(""), Owns: []string{"internal/cli"}, HasOwns: true}))
-	if tk.Has(r, "item.base") || jsonx.Compact(tk.Get(r, "item.owns")) != `["internal/cli"]` || tk.Get(r, "item.created") != "2026-10-22" {
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: id, Base: new("")}))
+	if tk.Has(r, "item.base") || tk.Get(r, "item.created") != "2026-10-22" {
 		t.Fatal(jsonx.Compact(r))
 	}
-	for _, a := range []core.QueueArgs{
-		{Action: "set", ID: id, Owns: []string{"a]b"}, HasOwns: true},
-		{Action: "set", ID: id, Base: new("two words")},
-	} {
-		if r := core.Queue(v, a); r.Bool("ok") || !r.Has("next_steps") {
-			t.Errorf("%+v: %s", a, jsonx.Compact(r))
-		}
+	if r := core.Queue(v, core.QueueArgs{Action: "set", ID: id, Base: new("two words")}); r.Bool("ok") || !r.Has("next_steps") {
+		t.Error(jsonx.Compact(r))
 	}
 }
 
@@ -245,5 +238,250 @@ func TestSetCorrectsADoneItemsResolution(t *testing.T) {
 		if r := core.Queue(v, a); r.Bool("ok") || !r.Has("next_steps") {
 			t.Fatal(jsonx.Compact(r))
 		}
+	}
+}
+
+// sameSet reports whether got, a list of strings, holds exactly want.
+func sameSet(got any, want ...string) bool {
+	list, _ := got.([]string)
+	return len(list) == len(want) && !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(list, w) })
+}
+
+// item is one item read whole by id, whatever its status.
+func item(t *testing.T, v *core.Vault, id string) *jsonx.Obj {
+	t.Helper()
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: id, Full: true}))
+	got, _ := tk.Get(r, "items").([]*jsonx.Obj)
+	if len(got) != 1 {
+		t.Fatalf("%s: %s", id, jsonx.Compact(r))
+	}
+	return got[0]
+}
+
+func ready(t *testing.T, v *core.Vault, project string) []string {
+	t.Helper()
+	return ids(mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: project, Ready: true, Full: true})))
+}
+
+// A merge folds the duplicate into the item that stays: the source's text
+// is appended, blocked_by and repos are joined, the source's links fill only
+// the keys the target lacks, the higher priority wins, and the target keeps
+// its owner, kind and the rest. The source closes "merged into", and every
+// item in any queue that waited on it now waits on the target, so closing
+// the source unblocks nothing early.
+func TestAMergeFoldsTheDuplicateIntoTheItemThatStays(t *testing.T) {
+	_, v := queueVault(t)
+	blocker := add(t, v, "Example Tracker", "next", "Blocker")
+	other := add(t, v, "Example Tracker", "next", "Other blocker")
+	into := add(t, v, "Example Tracker", "next", "Keep this", func(a *core.QueueArgs) {
+		a.Owner, a.Links, a.BlockedBy, a.Repos, a.Priority = new("alice"), map[string]string{"branch": "pass/keep"}, []string{blocker}, []string{"example-tracker"}, new("low")
+	})
+	// The duplicate waits on the target (ex-3), which does not come to wait
+	// on itself.
+	from := add(t, v, "Example Tracker", "follow-up", "Duplicate", func(a *core.QueueArgs) {
+		a.Owner, a.Links, a.BlockedBy, a.Repos, a.Priority = new("bob"), map[string]string{"branch": "pass/dup", "pr": "12"}, []string{blocker, other, "ex-3"}, []string{"example-tracker-ext"}, new("high")
+	})
+	here := add(t, v, "Example Tracker", "next", "Waits on both", func(a *core.QueueArgs) { a.BlockedBy = []string{from, into} })
+	there := add(t, v, "example-site", "next", "Waits elsewhere", func(a *core.QueueArgs) { a.BlockedBy = []string{from} })
+
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "merge", ID: from, Into: into}))
+	if r.Str("id") != into || tk.Get(r, "merged.resolution") != "merged into "+into ||
+		!sameSet(tk.Get(r, "dependents"), here, there) {
+		t.Fatal(jsonx.Compact(r))
+	}
+	got := item(t, v, into)
+	want := jsonx.New("id", into, "project", "Example Tracker", "kind", "next", "status", "open", "owner", "alice",
+		"text", "Keep this (from "+from+") Duplicate", "links", jsonx.New("pr", "12", "branch", "pass/keep"),
+		"blocked_by", []string{blocker, other},
+		"blocked_by_status", []*jsonx.Obj{jsonx.New("id", blocker, "status", "open"), jsonx.New("id", other, "status", "open")}, "repos", []string{"example-tracker", "example-tracker-ext"},
+		"created", "2026-10-22", "priority", "high")
+	if jsonx.Compact(got) != jsonx.Compact(want) {
+		t.Fatalf("merged item:\n got %s\nwant %s", jsonx.Compact(got), jsonx.Compact(want))
+	}
+	if src := item(t, v, from); src.Str("status") != "closed" || src.Str("resolution") != "merged into "+into || src.Str("owner") != "bob" {
+		t.Fatal(jsonx.Compact(src))
+	}
+	for _, id := range []string{here, there} {
+		if jsonx.Compact(tk.Get(item(t, v, id), "blocked_by")) != jsonx.Compact([]string{into}) {
+			t.Fatal(id, jsonx.Compact(item(t, v, id)))
+		}
+	}
+	if slices.Contains(ready(t, v, "example-site"), there) {
+		t.Fatal("a dependent of the merged duplicate became ready while the target is open")
+	}
+	// The same merge again changes nothing.
+	if again := mustOK(t, core.Queue(v, core.QueueArgs{Action: "merge", ID: from, Into: into})); !again.Bool("no_op") {
+		t.Fatal(jsonx.Compact(again))
+	}
+}
+
+// A merge across queues writes both notes, and a target that waited on the
+// duplicate stops waiting on itself.
+func TestAMergeAcrossQueuesDropsTheTargetsWaitOnTheDuplicate(t *testing.T) {
+	_, v := queueVault(t)
+	from := add(t, v, "Example Tracker", "next", "Filed here first", func(a *core.QueueArgs) { a.Priority = new("medium") })
+	into := add(t, v, "example-site", "next", "Filed there", func(a *core.QueueArgs) { a.BlockedBy = []string{from} })
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "merge", ID: from, Into: into}))
+	if tk.Get(r, "item.blocked_by") != nil || tk.Get(r, "item.priority") != "medium" || tk.Get(r, "merged.project") != "Example Tracker" {
+		t.Fatal(jsonx.Compact(r))
+	}
+	if item(t, v, from).Str("status") != "closed" {
+		t.Fatal(jsonx.Compact(item(t, v, from)))
+	}
+}
+
+// A queue line that still carries the retired owns field lists without it,
+// and the item's next write leaves it out.
+func TestARetiredOwnsFieldLeavesTheLineOnItsNextWrite(t *testing.T) {
+	root, v := queueVault(t)
+	id := add(t, v, "Example Tracker", "delegated", "Build it", func(a *core.QueueArgs) { a.Agent = "a1" })
+	path := filepath.Join(root, trackerQueue)
+	note := tk.Read(t, path)
+	marked := strings.Replace(note, "  [id:: "+id+"]", "  [owns:: a,b]  [id:: "+id+"]", 1)
+	if marked == note {
+		t.Fatal(note)
+	}
+	tk.Write(t, path, marked)
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Agent: "a1", Fields: []string{"id", "text", "agent"}}))
+	if got := jsonx.Compact(tk.Get(r, "items")); got != `[{"id":"`+id+`","text":"Build it","agent":"a1"}]` {
+		t.Fatal(got)
+	}
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: id, Priority: new("high")}))
+	if after := tk.Read(t, path); strings.Contains(after, "owns") || !strings.Contains(after, "[priority:: high]") {
+		t.Fatal(after)
+	}
+}
+
+// A move refiles the item in another project's queue with every field,
+// under that queue's next id, closes the old item "moved to <new id>", and
+// points every dependent at the new id.
+func TestAMoveRefilesTheItemWithEveryFieldUnderTheTargetsNextID(t *testing.T) {
+	root, v := queueVault(t)
+	add(t, v, "example-site", "next", "Already there")
+	from := add(t, v, "Example Tracker", "delegated", "Refile me", func(a *core.QueueArgs) {
+		a.Owner, a.Agent, a.Origin, a.Links = new("worker"), "a1", "example-tracker", map[string]string{"branch": "pass/x", "pr": "7"}
+		a.BlockedBy, a.Repos, a.Base = []string{"example-site-1"}, []string{"example-site"}, new("next")
+		a.Transcript, a.Priority = new("/var/agents/a1.jsonl"), new("highest")
+	})
+	dep := add(t, v, "Example Tracker", "next", "Waits on it", func(a *core.QueueArgs) { a.BlockedBy = []string{from} })
+	before := item(t, v, from)
+
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "move", ID: from, Project: "example-site"}))
+	if r.Str("id") != "example-site-2" || r.Str("project") != "example-site" || tk.Get(r, "moved.resolution") != "moved to example-site-2" ||
+		jsonx.Compact(tk.Get(r, "dependents")) != jsonx.Compact([]string{dep}) || !strings.Contains(r.Str("warning"), "a1") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	want := before.Clone().Set("id", "example-site-2").Set("project", "example-site")
+	if got := item(t, v, "example-site-2"); jsonx.Compact(got) != jsonx.Compact(want) {
+		t.Fatalf("moved item:\n got %s\nwant %s", jsonx.Compact(got), jsonx.Compact(want))
+	}
+	if old := item(t, v, from); old.Str("status") != "closed" || old.Str("resolution") != "moved to example-site-2" {
+		t.Fatal(jsonx.Compact(old))
+	}
+	if jsonx.Compact(tk.Get(item(t, v, dep), "blocked_by")) != `["example-site-2"]` {
+		t.Fatal(jsonx.Compact(item(t, v, dep)))
+	}
+	note := tk.Read(t, filepath.Join(root, "01 Projects/example-site/Queue.md"))
+	if strings.Count(note, "Refile me") != 1 {
+		t.Fatal(note)
+	}
+	if again := mustOK(t, core.Queue(v, core.QueueArgs{Action: "move", ID: from, Project: "example-site"})); !again.Bool("no_op") || again.Str("id") != "example-site-2" {
+		t.Fatal(jsonx.Compact(again))
+	}
+}
+
+// A move into a project with no queue yet creates it, as add does.
+func TestAMoveIntoAProjectWithoutAQueueCreatesIt(t *testing.T) {
+	_, v := queueVault(t)
+	from := add(t, v, "Example Tracker", "next", "Cross-cutting")
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "move", ID: from, Project: "backlog"}))
+	if r.Str("id") != "backlog-1" || !r.Bool("created_queue") {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// A refused merge or move changes no note: a missing id, an item merged
+// into itself, a move into the queue it is in, a done item, and a field
+// change given with either.
+func TestARefusedMergeOrMoveChangesNothing(t *testing.T) {
+	root, v := queueVault(t)
+	a := add(t, v, "Example Tracker", "next", "First")
+	b := add(t, v, "Example Tracker", "next", "Second")
+	site := add(t, v, "example-site", "next", "Elsewhere")
+	done := add(t, v, "Example Tracker", "next", "Done")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "x"}))
+	notes := []string{trackerQueue, "01 Projects/example-site/Queue.md"}
+	before := map[string]string{}
+	for _, rel := range notes {
+		before[rel] = tk.Read(t, filepath.Join(root, rel))
+	}
+	for name, args := range map[string]core.QueueArgs{
+		"merge from a missing id":   {Action: "merge", ID: "ex-99", Into: a},
+		"merge into a missing id":   {Action: "merge", ID: a, Into: "ex-99"},
+		"merge into itself":         {Action: "merge", ID: a, Into: a},
+		"merge without into":        {Action: "merge", ID: a},
+		"merge a done item":         {Action: "merge", ID: done, Into: a},
+		"merge into a done item":    {Action: "merge", ID: a, Into: done},
+		"merge with a field change": {Action: "merge", ID: a, Into: b, Owner: new("someone")},
+		"merge with a project":      {Action: "merge", ID: a, Into: site, Project: "example-site"},
+		"move a missing id":         {Action: "move", ID: "ex-99", Project: "example-site"},
+		"move into its own queue":   {Action: "move", ID: a, Project: "Example Tracker"},
+		"move without a queue":      {Action: "move", ID: a},
+		"move a done item":          {Action: "move", ID: done, Project: "example-site"},
+		"move with into":            {Action: "move", ID: a, Into: b, Project: "example-site"},
+		"move with a field change":  {Action: "move", ID: a, Project: "example-site", Text: new("New text")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refusedWith(t, core.Queue(v, args))
+			for _, rel := range notes {
+				if tk.Read(t, filepath.Join(root, rel)) != before[rel] {
+					t.Fatalf("%s changed", rel)
+				}
+			}
+		})
+	}
+}
+
+// An add whose text is the same work as an open item of its kind answers
+// with that item and writes nothing; a number that differs, another kind, a
+// done item, a negation or an agent the item lacks files a new one.
+func TestAnAddThatNearlyRepeatsAnOpenItemAnswersWithIt(t *testing.T) {
+	root, v := queueVault(t)
+	first := add(t, v, "Example Tracker", "follow-up", "the store's lock in internal/fsx drops a waiting writer's append")
+	before := tk.Read(t, filepath.Join(root, trackerQueue))
+	for _, same := range []string{
+		"The store's lock in internal/fsx drops a waiting writer's append.",
+		"internal/fsx: the store's lock drops a waiting writer's append",
+		"the store's lock in internal/fsx drops a waiting writer's append (relayed)",
+	} {
+		r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "add", Project: "Example Tracker", Kind: "follow-up", Text: new(same)}))
+		if r.Str("id") != first || !r.Bool("no_op") || tk.Read(t, filepath.Join(root, trackerQueue)) != before {
+			t.Fatal(same, jsonx.Compact(r))
+		}
+	}
+	add(t, v, "Example Tracker", "next", "Review the register item on line 90")
+	add(t, v, "Example Tracker", "next", "`mise run check`.")
+	done := add(t, v, "Example Tracker", "next", "Retire the old field")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "example-tracker@abc1234"}))
+	for _, c := range []struct {
+		kind, text string
+		agent      string
+	}{
+		{"next", "Review the register item on line 93", ""},
+		{"next", "`mise run check` (not run).", ""},
+		{"next", "Retire the old field", ""},
+		{"decision", "the store's lock in internal/fsx drops a waiting writer's append", ""},
+		{"follow-up", "the store's lock in internal/fsx drops a waiting writer's append", "w1"},
+	} {
+		r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "add", Project: "Example Tracker", Kind: c.kind, Text: new(c.text), Agent: c.agent}))
+		if r.Bool("no_op") {
+			t.Fatal(c.text, jsonx.Compact(r))
+		}
+	}
+	// The agent's own item answers its near repeat.
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "add", Project: "Example Tracker", Kind: "follow-up", Agent: "w1",
+		Text: new("The store's lock in internal/fsx drops a waiting writer's append.")}))
+	if !r.Bool("no_op") || r.Str("id") == first {
+		t.Fatal(jsonx.Compact(r))
 	}
 }

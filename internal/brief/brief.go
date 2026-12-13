@@ -1,32 +1,18 @@
-// Package brief is the doc-side vault state in one payload: recent commits,
-// docs overdue for review, and inbox backlog.
+// Package brief is the doc-side vault state in one payload: recent commits
+// and inbox backlog.
 package brief
 
 import (
 	"path/filepath"
-	"slices"
 
-	"github.com/joeseverino/severino-vault-mcp/v3/internal/clock"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/fsx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/query"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 )
 
-func ageDays(iso string) (int, bool) {
-	if len(iso) < 10 {
-		return 0, false
-	}
-	t, err := clock.ParseDate(iso[:10])
-	if err != nil {
-		return 0, false
-	}
-	return clock.DaysBetween(t, clock.Today()), true
-}
-
 // Vault builds the brief.
-func Vault(l *vault.Loader, days, reviewAfterDays, recentLimit int) *jsonx.Obj {
-	reviewAfterDays = max(0, reviewAfterDays)
+func Vault(l *vault.Loader, days, recentLimit int) *jsonx.Obj {
 	idx := l.Index(false)
 
 	changes := query.RecentChanges(l, days, recentLimit)
@@ -35,27 +21,6 @@ func Vault(l *vault.Loader, days, reviewAfterDays, recentLimit int) *jsonx.Obj {
 		commits = []*jsonx.Obj{}
 	}
 	changesErr, hasErr := changes.Get("error")
-
-	type stale struct {
-		o   *jsonx.Obj
-		age int
-	}
-	var staleDocs []stale
-	for _, d := range idx.Docs {
-		if !d.HasLastReviewed || d.ReadOnlyDir != "" {
-			continue
-		}
-		if age, ok := ageDays(d.LastReviewed); ok && age > reviewAfterDays {
-			staleDocs = append(staleDocs, stale{jsonx.New(
-				"doc_id", d.DocID, "title", d.Title, "obsidian_path", d.RelativePath,
-				"last_reviewed", d.LastReviewed, "age_days", age), age})
-		}
-	}
-	slices.SortStableFunc(staleDocs, func(a, b stale) int { return b.age - a.age })
-	docs := []*jsonx.Obj{}
-	for _, s := range staleDocs {
-		docs = append(docs, s.o)
-	}
 
 	inbox := 0
 	if matches, err := filepath.Glob(filepath.Join(l.Config.VaultPath, "00 Inbox", "*.md")); err == nil {
@@ -76,7 +41,6 @@ func Vault(l *vault.Loader, days, reviewAfterDays, recentLimit int) *jsonx.Obj {
 		"ok", true,
 		"vault_doc_count", len(idx.Docs),
 		"recent_changes", recent,
-		"docs_to_review", jsonx.New("after_days", reviewAfterDays, "count", len(docs), "docs", docs),
 		"inbox", jsonx.New("count", inbox),
 	)
 }

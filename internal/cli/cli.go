@@ -191,9 +191,14 @@ func parse(cmd Command, args []string) (Parsed, bool, string) {
 			unknown = append(unknown, tok)
 			continue
 		}
+		_, repeated := out[arg.dest()]
 		switch {
 		case arg.Multi:
-			vals := []string{}
+			// A repeated list flag adds to the list, so no value given is dropped.
+			vals, _ := out[arg.dest()].([]string)
+			if vals == nil {
+				vals = []string{}
+			}
 			if marker == "=" {
 				vals = append(vals, value)
 			}
@@ -202,6 +207,9 @@ func parse(cmd Command, args []string) (Parsed, bool, string) {
 				vals = append(vals, args[i])
 			}
 			out[arg.dest()] = vals
+		case arg.TakesValue && repeated:
+			// Keeping one of two values would act on a value the caller may not mean.
+			return nil, false, "argument " + arg.Name + ": given twice; give it once"
 		case arg.TakesValue:
 			if marker != "=" {
 				next, ok := peek(args, i)
@@ -488,14 +496,14 @@ func runUpdateFrontmatter(c *Ctx, p Parsed) int {
 
 func runWriteDoc(c *Ctx, p Parsed) int {
 	var content []byte
-	if m := p.Str("mode"); m != "delete_section" && m != "replace_text" {
+	if m := p.Str("action"); m != "delete_section" && m != "replace_text" {
 		var err error
 		if content, err = io.ReadAll(c.Stdin); err != nil {
 			return c.emit(jsonx.Fail("could not read stdin: "+err.Error()), p.Bool("pretty"))
 		}
 	}
 	return c.emit(core.WriteDoc(vaults.Labs(c.Env), core.WriteDocArgs{
-		Mode: p.Str("mode"), RelativePath: p.Str("relative_path"), DocID: p.Str("doc_id"), Heading: optStr(p, "heading"),
+		Action: p.Str("action"), RelativePath: p.Str("relative_path"), DocID: p.Str("doc_id"), Heading: optStr(p, "heading"),
 		Body: pystr.Decode(content), OldText: p.Str("old_text"), NewText: optStr(p, "new_text"), New: changesFrom(p, createArgs),
 	}), p.Bool("pretty"))
 }
@@ -514,10 +522,32 @@ func runMoveFolder(c *Ctx, p Parsed) int {
 }
 
 func runLogEntries(c *Ctx, p Parsed) int {
-	return c.emit(core.LogEntries(c.labsVault(), p.Str("doc_id"), core.LogArgs{
+	l := core.LogArgs{
 		Action: p.Str("action"), OpenOnly: !p.Bool("include_closed"), Contains: p.Str("contains"), Limit: p.Int("limit"),
-		Match: p.Str("match"), Resolution: p.Str("resolution"), Reopen: p.Bool("reopen"), View: view(p),
-	}), p.Bool("pretty"))
+		Match: p.Str("match"), Line: p.Int("line"), Resolution: p.Str("resolution"), Reopen: p.Bool("reopen"), View: view(p),
+	}
+	if p.Has("items") {
+		raw := []any{}
+		for i, s := range p.List("items") {
+			v, err := jsonx.Decode([]byte(s))
+			if err != nil {
+				return logUsage(c, fmt.Sprintf("argument --items: item %d is not a JSON object: %v", i, err))
+			}
+			raw = append(raw, v)
+		}
+		items, err := core.LogItemsFrom(raw)
+		if err != nil {
+			return logUsage(c, "argument --items: "+err.Error())
+		}
+		l.Items = items
+	}
+	return c.emit(core.LogEntries(c.labsVault(), p.Str("doc_id"), l), p.Bool("pretty"))
+}
+
+// logUsage refuses a log-entries argument the parser could not check.
+func logUsage(c *Ctx, msg string) int {
+	cmd := commands[slices.IndexFunc(commands, func(cmd Command) bool { return cmd.Name == "log-entries" })]
+	return usageError(c, toolName+" "+cmd.Name, commandUsage(cmd), msg)
 }
 
 func runQueue(c *Ctx, p Parsed) int {
@@ -526,11 +556,13 @@ func runQueue(c *Ctx, p Parsed) int {
 		All: p.Bool("all"), Agent: p.Str("agent"), Origin: p.Str("origin"), IncludeOrigin: p.Bool("include_origin"), Kind: p.Str("kind"), Text: optStr(p, "text"), Owner: optStr(p, "owner"),
 		Body:      optStr(p, "body"),
 		BlockedBy: p.List("blocked_by"), HasBlockedBy: p.Has("blocked_by"), Repos: p.List("repos"), HasRepos: p.Has("repos"),
-		Base: optStr(p, "base"), Transcript: optStr(p, "transcript"), Owns: p.List("owns"), HasOwns: p.Has("owns"),
+		Base: optStr(p, "base"), Transcript: optStr(p, "transcript"), Priority: optStr(p, "priority"),
 		Partial: p.Bool("partial"), Status: p.Str("status"), Ready: p.Bool("ready"),
-		Contains: p.Str("contains"), Limit: p.Int("limit"), Claim: p.Bool("claim"), Release: p.Bool("release"), Resolution: p.Str("resolution"),
+		Contains: p.Str("contains"), Limit: p.Int("limit"), Claim: p.Bool("claim"), Release: p.Bool("release"), Resolution: p.Str("resolution"), Into: p.Str("into"),
 		View: view(p),
 	}
+	// A CLI run has no session; the directory it runs in stands for one.
+	q.Here, _ = os.Getwd()
 	if p.Has("items") {
 		q.Items = []core.QueueClose{}
 		for _, v := range p.List("items") {
@@ -660,7 +692,7 @@ func runHQManifest(c *Ctx, p Parsed) int {
 
 func runBrief(c *Ctx, p Parsed) int {
 	return c.readLabs(p, func(l *vault.Loader) *jsonx.Obj {
-		return brief.Vault(l, p.Int("days"), p.Int("review_after"), p.Int("limit"))
+		return brief.Vault(l, p.Int("days"), p.Int("limit"))
 	})
 }
 

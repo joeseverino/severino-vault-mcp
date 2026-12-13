@@ -105,7 +105,7 @@ func TestFailedMoveLinkWriteReturnsAUsableExactTextRepair(t *testing.T) {
 	mustOK(t, core.SetFrontmatter(v, fmArgs.Str("relative_path"), write.With("related_projects", tk.Get(fmArgs, "related_projects").([]string))))
 	const appended = "\nA new observation after the move.\n"
 	tk.Append(t, root, rel, appended, true)
-	args := core.WriteDocArgs{DocID: a.Str("doc_id"), Mode: a.Str("mode"), OldText: a.Str("old_text"), NewText: new(a.Str("new_text"))}
+	args := core.WriteDocArgs{DocID: a.Str("doc_id"), Action: a.Str("action"), OldText: a.Str("old_text"), NewText: new(a.Str("new_text"))}
 	mustOK(t, core.WriteDoc(v, args))
 	if got := tk.Read(t, filepath.Join(root, rel)); !strings.HasSuffix(got, appended) {
 		t.Fatal("repair dropped an outside append")

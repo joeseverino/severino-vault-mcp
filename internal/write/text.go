@@ -25,7 +25,7 @@ func ReplaceText(l *vault.Loader, relativePath string, heading *string, old, new
 	if old == new {
 		return jsonx.Fail("new_text is the same as old_text; nothing to change")
 	}
-	extra := []any{"mode", "replace_text"}
+	extra := []any{"action", "replace_text"}
 	if heading != nil {
 		extra = append(extra, "heading", pystr.Strip(*heading))
 	}

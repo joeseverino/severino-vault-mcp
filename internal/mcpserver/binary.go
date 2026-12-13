@@ -454,7 +454,6 @@ var listChanged = []struct {
 }{
 	{func(n *mcp.NotificationSubscriptions) bool { return n.ToolsListChanged }, "notifications/tools/list_changed"},
 	{func(n *mcp.NotificationSubscriptions) bool { return n.PromptsListChanged }, "notifications/prompts/list_changed"},
-	{func(n *mcp.NotificationSubscriptions) bool { return n.ResourcesListChanged }, "notifications/resources/list_changed"},
 }
 
 // adoptedAck is what replaces the acknowledgement of an adopted listen: a
@@ -482,13 +481,18 @@ func (f *front) adoptedAck(m wireMessage) ([]byte, bool) {
 	return out, true
 }
 
-// toolsChanged tells an initialized client to list the tools again, which
-// the new binary may have changed. A per-request client hears it on the
-// listen streams resume adopted, in place of their acknowledgement.
-func (f *front) toolsChanged() error {
+// listsChanged tells an initialized client to list the tools and the
+// prompts again, which the new binary may have changed. A per-request client
+// hears it on the listen streams resume adopted, in place of their
+// acknowledgement.
+func (f *front) listsChanged() error {
 	if f.state.InitializedParams == nil {
 		return nil
 	}
-	_, err := f.Write([]byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}` + "\n"))
-	return err
+	for _, l := range listChanged {
+		if _, err := f.Write([]byte(`{"jsonrpc":"2.0","method":"` + l.method + `"}` + "\n")); err != nil {
+			return err
+		}
+	}
+	return nil
 }

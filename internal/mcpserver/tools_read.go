@@ -80,6 +80,11 @@ var descReadDoc = fmt.Sprintf(`Read a vault doc's markdown body, gated by its se
 
 A body over %d characters comes back as its lead and outline (each
 section's size) with truncated true; read the part you need with sections
-(the hit's `+"`section`"+`), or the whole with fields=["body"]. Restricted bodies are
+(the hit's `+"`section`"+`), or the whole with fields=["body"]. A doc whose last
+headings repeat one heading stamped with an ISO 8601 date-time, such as a
+report entries are appended to, comes back as its newest entry in sections,
+with the lead and outline, when that is the shorter answer. An outline lists
+a heading split into parts as one entry. A long log of dated entries names
+log_entries and its open-entry count in next_steps. Restricted bodies are
 withheld unless include_restricted is set and a Touch ID approval through
 1Password succeeds.`, core.BoundedBodyChars)

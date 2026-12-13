@@ -47,16 +47,16 @@ func set(items ...string) Set {
 // Tokenize lowercases every [A-Za-z0-9]+ run.
 func Tokenize(text string) Set {
 	s := Set{}
-	for t := range terms(text) {
-		s[t] = struct{}{}
+	for run := range runs(text) {
+		s[strings.ToLower(run)] = struct{}{}
 	}
 	return s
 }
 
-// terms yields every [A-Za-z0-9]+ run of text, lowercased, repeats kept. It
-// scans bytes rather than matching a regexp because ranking tokenizes every
-// section of the vault on each find.
-func terms(text string) iter.Seq[string] {
+// runs yields every [A-Za-z0-9]+ run of text as it is. It scans bytes
+// rather than matching a regexp because ranking reads every section of the
+// docs it ranks on each find.
+func runs(text string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		start := -1
 		for i := 0; i <= len(text); i++ {
@@ -67,7 +67,7 @@ func terms(text string) iter.Seq[string] {
 				continue
 			}
 			if start >= 0 {
-				if !yield(strings.ToLower(text[start:i])) {
+				if !yield(text[start:i]) {
 					return
 				}
 				start = -1
@@ -78,6 +78,14 @@ func terms(text string) iter.Seq[string] {
 
 func isAlnum(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// lower lowercases an ASCII letter.
+func lower(c byte) byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 // IsTextStopword reports whether a lowercase word of a text search is filler.

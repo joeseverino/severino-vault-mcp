@@ -28,8 +28,7 @@ then read the specific runbook or infrastructure note before answering.
 
 ## AI Workflow
 
-1. Broad question: read `vault://quick-index`.
-2. Specific runbook question: call `find_runbook`.
-3. Read `vault://doc/{doc_id}` for the chosen target doc before answering.
-4. Use `read_doc` when you need structured metadata or an explicit
-   `restricted` override.
+1. Broad question: `read_doc` this Quick Index (`report-playbook-mcp-index`).
+2. Specific runbook question: call `find`.
+3. `read_doc` the chosen target doc before answering; ask for
+   `include_restricted` only when a `restricted` body is needed.

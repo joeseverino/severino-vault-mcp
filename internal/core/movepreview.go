@@ -112,7 +112,7 @@ func linkRepair(v *Vault, rel, before, after string) *jsonx.Obj {
 		return nil
 	}
 	old, next := replacementSpan(before, after)
-	args := jsonx.New("vault", v.Name, "mode", "replace_text", "doc_id", d.DocID,
+	args := jsonx.New("vault", v.Name, "action", "replace_text", "doc_id", d.DocID,
 		"old_text", old, "new_text", next)
 	if d.Sensitivity == gate.Restricted {
 		args.Set("include_restricted", true)

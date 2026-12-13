@@ -1,10 +1,6 @@
 package schema
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -46,6 +42,34 @@ func TestCheckHoldsEachDeclaredFieldToItsRuleAndScope(t *testing.T) {
 		if e := Labs.Check(c.fm, c.rel); !has(e, c.want) {
 			t.Errorf("want %q, got %v", c.want, e)
 		}
+	}
+}
+
+// A queue note's last_id is a whole item id, and no other doc_type carries
+// one; the contract says which tool writes it.
+func TestAQueueNoteCarriesItsLastIssuedID(t *testing.T) {
+	queueNote := func(lastID string) *jsonx.Obj {
+		return jsonx.New("doc_id", "queue-example", "title", "Q", "doc_type", QueueDocType, "system", "x",
+			"status", "active", QueueLastIDField, lastID)
+	}
+	rel := "01 Projects/Example/Queue.md"
+	for _, id := range []string{"ex-12", "example-site-3"} {
+		if e := Labs.Check(queueNote(id), rel); len(e) != 0 {
+			t.Fatal(id, e)
+		}
+	}
+	for _, bad := range []string{"12", "ex", "EX-1", "ex-1x"} {
+		if e := Labs.Check(queueNote(bad), rel); !has(e, "an item id") {
+			t.Errorf("last_id %q: %v", bad, e)
+		}
+	}
+	runbook := jsonx.New("doc_id", "rb-x", "title", "X", "doc_type", "runbook", "system", "x",
+		"environment", "other", "status", "active", "sensitivity", "internal", QueueLastIDField, "ex-1")
+	if e := Labs.Check(runbook, at); !has(e, QueueLastIDField+" only applies to doc_type") {
+		t.Fatal(e)
+	}
+	if f, _ := Labs.Field(QueueLastIDField); f.Contract().Str("written_by") != "queue" {
+		t.Fatal(jsonx.Compact(f.Contract()))
 	}
 }
 
@@ -137,43 +161,26 @@ func TestCheckHonorsACustomProfile(t *testing.T) {
 	}
 }
 
-// The enum wording lives only in this package: any other non-test source that
-// spells it out is a second copy of the rule, and copies drift. Call NotIn or
-// Profile.FieldError instead.
-func TestEnumWordingHasOneHome(t *testing.T) {
-	wording := regexp.MustCompile(`not in (\[|%s|%v)|must be one of`)
-	repo, _ := filepath.Abs(filepath.Join("..", ".."))
-	self, _ := filepath.Abs(".")
-	var copies []string
-	err := filepath.WalkDir(repo, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+// A required enum left out names its choices, so the caller fills it without
+// reading the profile; a field with no choices names only itself.
+func TestAMissingEnumFieldNamesItsChoices(t *testing.T) {
+	errs := Labs.Check(jsonx.New("doc_id", "report-x", "title", "X", "doc_type", ReportDocType, "status", "active"), "Reports/X.md")
+	kind := ""
+	for _, e := range errs {
+		if strings.HasPrefix(e, "missing required field: "+ReportKindField) {
+			kind = e
 		}
-		if d.IsDir() {
-			if p == self || (p != repo && strings.HasPrefix(d.Name(), ".")) {
-				return filepath.SkipDir
-			}
-			return nil
+		if strings.HasPrefix(e, "missing required field: system") && strings.Contains(e, "one of") {
+			t.Errorf("a field without choices lists some: %s", e)
 		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if wording.MatchString(line) {
-				rel, _ := filepath.Rel(repo, p)
-				copies = append(copies, fmt.Sprintf("%s:%d", rel, i+1))
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	if len(copies) > 0 {
-		t.Fatalf("enum wording outside internal/schema: %v", copies)
+	for _, k := range ReportKinds {
+		if !strings.Contains(kind, `"`+k+`"`) {
+			t.Errorf("missing kind's error leaves out %q: %q", k, kind)
+		}
+	}
+	status := Field{Required: true, Kind: KindEnum, Choices: []string{"active"}, TaskChoices: []string{"open", "done"}}
+	if e := status.MissingError("status", true); !strings.Contains(e, `"open"`) || strings.Contains(e, `"active"`) {
+		t.Errorf("a task's missing status names the doc lifecycle: %s", e)
 	}
 }

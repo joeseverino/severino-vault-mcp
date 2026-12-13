@@ -195,11 +195,6 @@ func isPkgCall(call *ast.CallExpr, pkg, name string) bool {
 	return ok && id.Name == pkg && sel.Sel.Name == name
 }
 
-func isMethodCall(call *ast.CallExpr, name string) bool {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == name
-}
-
 // isBuiltinMake matches make([]elem, len(...)).
 func isBuiltinMake(call *ast.CallExpr, elem string) bool {
 	id, ok := call.Fun.(*ast.Ident)

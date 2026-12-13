@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -37,11 +38,18 @@ func TestCoreToolsCarryHonestAnnotations(t *testing.T) {
 }
 
 // Clients validate structuredContent against outputSchema, so every result a
-// core tool returns, failures included, must fit the schema it declares.
+// core tool returns, failures included, must fit the schema it declares. Here
+// each schema is closed at every depth, so a nested key the schema leaves out
+// fails too; the top-level keys of every call any test makes are checked on
+// the server's way out (serverLog).
 func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 	reg, root := labsOnly(t)
 	tk.MultisectionDoc(t, root)
 	exampleLog(t, root)
+	for _, id := range []string{"rb-shared-one", "rb-shared-two"} {
+		tk.Write(t, filepath.Join(root, "03 Runbooks", id+".md"), "---\ndoc_id: "+id+"\ntitle: Shared Title\ndoc_type: runbook\nsystem: Example\n"+
+			"environment: other\nstatus: active\nsensitivity: internal\nlast_reviewed: 2025-01-01\n---\n\n# Shared Title\n")
+	}
 	s := connect(t, reg)
 	all := tools(t, s)
 	calls := []struct {
@@ -49,7 +57,7 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		args map[string]any
 	}{
 		{"find", map[string]any{"query": "nginx proxy"}},
-		{"find", map[string]any{"query": "nginx proxy", "fields": []string{"tags", "last_reviewed", "obsidian_path"}}},
+		{"find", map[string]any{"query": "nginx proxy", "fields": []string{"tags", "last_reviewed", "relative_path"}}},
 		{"find", map[string]any{"query": "daily job", "by": "text", "fields": []string{"snippets", "snippet", "match_count"}}},
 		{"find", map[string]any{"query": "nginx", "fields": []string{"nope"}}},
 		{"read_doc", map[string]any{"doc_id": "rb-backup-ops"}},
@@ -58,10 +66,11 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		{"read_doc", map[string]any{"doc_id": "rb-backup-ops", "sections": []string{"nope"}}},
 		{"read_doc", map[string]any{"doc_id": "infra-local-pki"}},
 		{"read_doc", map[string]any{"doc_id": "no-such-doc"}},
+		{"read_doc", map[string]any{"doc_id": "Shared Title"}},
 		{"set_frontmatter", map[string]any{"relative_path": "03 Runbooks/Missing.md"}},
-		{"write_doc", map[string]any{"body": "x", "mode": "append_section", "heading": "Nope", "doc_id": "rb-backup-ops"}},
-		{"write_doc", map[string]any{"mode": "replace_text", "old_text": "e", "new_text": "x", "doc_id": "rb-backup-ops"}},
-		{"write_doc", map[string]any{"mode": "replace_text", "old_text": " to keep things current", "new_text": "", "doc_id": "rb-backup-ops"}},
+		{"write_doc", map[string]any{"body": "x", "action": "append_section", "heading": "Nope", "doc_id": "rb-backup-ops"}},
+		{"write_doc", map[string]any{"action": "replace_text", "old_text": "e", "new_text": "x", "doc_id": "rb-backup-ops"}},
+		{"write_doc", map[string]any{"action": "replace_text", "old_text": " to keep things current", "new_text": "", "doc_id": "rb-backup-ops"}},
 		{"move_doc", map[string]any{"doc_id": "rb-backup-ops", "to": "02 Infrastructure/"}},
 		{"move_doc", map[string]any{"doc_id": "rb-backup-ops", "to": "00 Inbox/"}},
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "fields": []string{"line", "text", "closed", "resolution"}, "open_only": false}},
@@ -69,6 +78,8 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "close", "match": "lesson one", "resolution": "x"}},
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "annotate", "match": "lesson one", "resolution": "y"}},
 		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "annotate", "match": "lesson one", "reopen": true}},
+		{"log_entries", map[string]any{"doc_id": "infra-example-log", "action": "close", "resolution": "z", "items": []any{
+			map[string]any{"match": "lesson one"}, map[string]any{"match": "lesson", "line": 1}, map[string]any{"match": "lesson"}}}},
 		{"queue", map[string]any{"action": "add", "project": "backlog", "kind": "delegated", "text": "Schema check", "agent": "a1",
 			"links": map[string]any{"branch": "pass/x"}, "blocked_by": []string{"backlog-9"}}},
 		{"queue", map[string]any{"action": "set", "agent": "a1", "status": "returned", "owner": "worker"}},
@@ -82,10 +93,19 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 		{"queue", map[string]any{"action": "close", "agent": "a2", "partial": true, "resolution": "example-a@abc1234"}},
 		{"queue", map[string]any{"action": "list", "cwd": root, "include_origin": true, "fields": []string{"id", "project", "origin", "repos", "resolution"}}},
 		{"queue", map[string]any{"action": "add", "cwd": root, "kind": "next", "text": "Unmapped"}},
+		{"queue", map[string]any{"action": "add", "project": "backlog", "kind": "next", "text": "Ranked", "priority": "high"}},
+		{"queue", map[string]any{"action": "list", "project": "backlog", "ready": true, "fields": []string{"id", "priority"}}},
+		{"queue", map[string]any{"action": "add", "project": "backlog", "kind": "next", "text": "Duplicate", "blocked_by": []string{"backlog-1"}}},
+		{"queue", map[string]any{"action": "merge", "id": "backlog-4", "into": "backlog-3"}},
+		{"queue", map[string]any{"action": "merge", "id": "backlog-3", "into": "backlog-3"}},
+		{"queue", map[string]any{"action": "move", "id": "backlog-3", "project": "backlog"}},
 	}
 	resolved := map[string]*jsonschema.Resolved{}
 	for _, name := range coreTools {
 		raw, _ := json.Marshal(all[name].OutputSchema)
+		var tree any
+		_ = json.Unmarshal(raw, &tree)
+		raw, _ = json.Marshal(closed(tree))
 		var schema jsonschema.Schema
 		if err := json.Unmarshal(raw, &schema); err != nil || schema.Type != "object" {
 			t.Fatalf("%s outputSchema: %s", name, raw)
@@ -105,6 +125,25 @@ func TestStructuredContentFitsEachOutputSchema(t *testing.T) {
 			t.Errorf("%s %v: %v\n%s", c.tool, c.args, err, res.Content[0].(*mcp.TextContent).Text)
 		}
 	}
+}
+
+// closed is a schema with every object that lists its properties held to
+// them, at every depth.
+func closed(node any) any {
+	switch n := node.(type) {
+	case map[string]any:
+		for k, v := range n {
+			n[k] = closed(v)
+		}
+		if _, ok := n["properties"]; ok {
+			n["additionalProperties"] = false
+		}
+	case []any:
+		for i, v := range n {
+			n[i] = closed(v)
+		}
+	}
+	return node
 }
 
 // Claude Code reads two _meta keys on a tools/list entry: anthropic/alwaysLoad
