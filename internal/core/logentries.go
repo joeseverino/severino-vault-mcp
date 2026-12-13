@@ -1,7 +1,10 @@
 package core
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,17 +21,86 @@ import (
 var LogActions = []string{"list", "close", "annotate"}
 
 // LogArgs are log_entries' arguments. List reads OpenOnly, Contains and
-// Limit; close reads Match and Resolution; annotate reads Match and either
-// Resolution, the closed entry's new resolution, or Reopen.
+// Limit; close reads Match, Line and Resolution, or Items; annotate reads
+// Match, Line and either Resolution, the closed entry's new resolution, or
+// Reopen.
 type LogArgs struct {
 	Action     string
 	OpenOnly   bool
 	Contains   string
 	Limit      int
 	Match      string
+	Line       int
 	Resolution string
 	Reopen     bool
+	// Items closes several entries in one write; nil is a close of one by
+	// Match and Line.
+	Items []LogItem
 	View
+}
+
+// LogItem is one entry of a close over several: the text it contains, the
+// line a list reported it at (0 when not given), and its resolution, the
+// call's when empty.
+type LogItem struct {
+	Match, Resolution string
+	Line              int
+}
+
+// LogItemKeys are the keys a LogItem is given by, as an object.
+var LogItemKeys = []string{"match", "line", "resolution"}
+
+// LogItemsFrom reads items given as JSON objects with LogItemKeys; the error
+// names the first item that is not one.
+func LogItemsFrom(raw []any) ([]LogItem, error) {
+	out := []LogItem{}
+	for i, v := range raw {
+		o, isObj := v.(*jsonx.Obj)
+		if !isObj {
+			return nil, fmt.Errorf("items[%d]: input should be an object with %s", i, strings.Join(LogItemKeys, ", "))
+		}
+		var it LogItem
+		for _, k := range o.Keys() {
+			val, _ := o.Get(k)
+			if val == nil {
+				continue
+			}
+			s, isStr := val.(string)
+			switch k {
+			case "match", "resolution":
+				if !isStr {
+					return nil, fmt.Errorf("items[%d].%s: input should be a valid string", i, k)
+				}
+				if k == "match" {
+					it.Match = s
+				} else {
+					it.Resolution = s
+				}
+			case "line":
+				n, err := wholeNumber(val)
+				if err != nil {
+					return nil, fmt.Errorf("items[%d].line: input should be a valid integer", i)
+				}
+				it.Line = n
+			default:
+				return nil, fmt.Errorf("items[%d]: an item takes only %s", i, strings.Join(LogItemKeys, ", "))
+			}
+		}
+		out = append(out, it)
+	}
+	return out, nil
+}
+
+// wholeNumber is a decoded JSON number that is a whole number.
+func wholeNumber(v any) (int, error) {
+	switch x := v.(type) {
+	case int:
+		return x, nil
+	case json.Number:
+		n, err := x.Int64()
+		return int(n), err
+	}
+	return 0, fmt.Errorf("not a number")
 }
 
 // EntryFields are the fields a log entry carries: its line in the file, its
@@ -52,50 +124,192 @@ func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
 
-// LogEntries lists a log note's entries, closes one with its resolution, or
-// rewrites or removes a closed one's resolution.
+// entryHas reports whether an entry's text contains match, as written or as
+// it reads inside a JSON string: a match copied from a list's JSON text, or
+// from a next step, keeps the backslashes that escape its quotes.
+func entryHas(text, match string) bool {
+	if containsFold(text, match) {
+		return true
+	}
+	quoted := jsonx.Compact(text)
+	return containsFold(quoted[1:len(quoted)-1], match)
+}
+
+// logEdit is a close or annotate of a.Action on one log note: the entries it
+// works (open for close, closed for annotate) and the calls its steps name.
+type logEdit struct {
+	a           LogArgs
+	list        func(args ...any) string
+	want, other string
+}
+
+func newLogEdit(a LogArgs, docID string) logEdit {
+	x := logEdit{a: a, want: "open", other: "closed"}
+	if a.Action == "annotate" {
+		x.want, x.other = "closed", "open"
+	}
+	x.list = func(args ...any) string { return Call("log_entries", append([]any{"doc_id", docID}, args...)...) }
+	return x
+}
+
+// call is the edit of one entry by match, and line when given.
+func (x logEdit) call(match string, line int, resolution string) string {
+	args := []any{"action", x.a.Action}
+	if line > 0 {
+		args = append(args, "line", line)
+	}
+	args = append(args, "match", match)
+	if x.a.Reopen {
+		return x.list(append(args, "reopen", true)...)
+	}
+	return x.list(append(args, "resolution", cmp.Or(resolution, "fixed: ..."))...)
+}
+
+// listed is the list that shows the entries this edit works.
+func (x logEdit) listed() string {
+	if x.want == "closed" {
+		return x.list("open_only", false)
+	}
+	return x.list()
+}
+
+// check refuses a target before the note is read: match is required, and a
+// line names the entry a list reported only together with text from it.
+func (x logEdit) check(match string, line int, resolution string) *jsonx.Obj {
+	if line < 0 {
+		return failNext("line: give the line a list reported the entry at", x.listed()+" to see each entry's line")
+	}
+	if pystr.Strip(match) == "" {
+		if line > 0 {
+			return failNext("line needs match too: a piece of the text the list reported at that line, so a note that shifted refuses instead of closing another entry",
+				x.listed()+" and copy part of the entry's text into match")
+		}
+		return failNext(fmt.Sprintf("%s needs match: text that appears in exactly one %s entry, with line to pick one of several", x.a.Action, x.want),
+			x.listed()+" to see the "+x.want+" entries")
+	}
+	if x.a.Action == "close" {
+		if r := pystr.Strip(resolution); r == "" || strings.ContainsAny(r, "\r\n") {
+			return failNext("close needs resolution: one line saying how the entry was resolved", x.call(match, line, "fixed: ..."))
+		}
+	}
+	return nil
+}
+
+// pick finds the entry a target names among es. With a line, it is the entry
+// on that line, which must still contain match and be one this edit works;
+// without, match must be in exactly one such entry.
+func (x logEdit) pick(es []sections.Entry, match string, line int, resolution string) (sections.Entry, *jsonx.Obj) {
+	wantClosed := x.want == "closed"
+	var hits []sections.Entry
+	otherHits := 0
+	for _, e := range es {
+		if !entryHas(e.Text, match) {
+			continue
+		}
+		if e.Closed != wantClosed {
+			otherHits++
+			continue
+		}
+		hits = append(hits, e)
+	}
+	if line > 0 {
+		i := slices.IndexFunc(es, func(e sections.Entry) bool { return e.Line == line })
+		if i >= 0 && entryHas(es[i].Text, match) {
+			if es[i].Closed == wantClosed {
+				return es[i], nil
+			}
+			return sections.Entry{}, failNext(fmt.Sprintf("the entry at line %d is %s; %s works a %s entry", line, x.other, x.a.Action, x.want),
+				x.list("contains", match, "open_only", false)+" to see it")
+		}
+		msg := fmt.Sprintf("no entry starts at line %d", line)
+		if i >= 0 {
+			msg = fmt.Sprintf("the entry at line %d does not contain %q", line, match)
+		}
+		if len(hits) == 1 {
+			return sections.Entry{}, failNext(fmt.Sprintf("%s; the %s entry that does is at line %d", msg, x.want, hits[0].Line),
+				x.call(match, hits[0].Line, resolution)+" if that is the entry you mean")
+		}
+		return sections.Entry{}, failNext(msg+"; the note may have changed since it was listed",
+			x.list("contains", match, "open_only", false)+" to see the entries as they are now")
+	}
+	switch len(hits) {
+	case 1:
+		return hits[0], nil
+	case 0:
+		msg := "no " + x.want + " entry contains " + strconv.Quote(match)
+		if otherHits > 0 {
+			msg += fmt.Sprintf("; %d %s entries do", otherHits, x.other)
+		}
+		return sections.Entry{}, failNext(msg, x.list("contains", match, "open_only", false)+" to see the entries that mention it")
+	}
+	candidates := []*jsonx.Obj{}
+	for i, e := range hits {
+		if i == maxCandidates {
+			break
+		}
+		candidates = append(candidates, jsonx.New("line", e.Line, "text", e.Text))
+	}
+	return sections.Entry{}, failNext(fmt.Sprintf("%d %s entries contain %q; give the line of the one you mean", len(hits), x.want, match),
+		x.call(match, hits[0].Line, resolution)+" with the line of the candidate you mean").Set("candidates", candidates)
+}
+
+// apply rewrites e's line in b: close appends the resolution, annotate
+// replaces it or, with Reopen, removes it. It gives the entry's new text.
+func (x logEdit) apply(b *sections.Body, e sections.Entry, resolution string) string {
+	line := strings.TrimRight(b.Lines[e.Index], " \t\r")
+	text := e.Text
+	if x.a.Action == "annotate" {
+		before, _, _ := sections.SplitResolution(line)
+		line = strings.TrimRight(before, " \t")
+		before, _, _ = sections.SplitResolution(text)
+		text = strings.TrimRight(before, " \t")
+	}
+	if !x.a.Reopen {
+		line = sections.Resolve(line, resolution)
+		text = sections.Resolve(text, resolution)
+	}
+	b.Lines[e.Index] = line
+	return text
+}
+
+// LogEntries lists a log note's entries, closes one or several with their
+// resolutions, or rewrites or removes a closed one's resolution.
 func LogEntries(v *Vault, docID string, a LogArgs) *jsonx.Obj {
 	if f := v.Unreadable(); f != nil {
 		return f
 	}
-	list := func(args ...any) string { return Call("log_entries", append([]any{"doc_id", docID}, args...)...) }
+	x := newLogEdit(a, docID)
 	m, err := a.selection(EntryFields, leanEntry)
 	if err != nil {
 		return failNext(err.Error(), withoutFields("log_entries", "doc_id", docID))
 	}
+	var targets []LogItem
+	var refused []*jsonx.Obj
 	switch a.Action {
 	case "list":
 		if a.Limit < 0 {
-			return failNext("limit: give a positive number, or 0 for no limit", list("limit", 50))
+			return failNext("limit: give a positive number, or 0 for no limit", x.list("limit", 50))
 		}
-	case "close":
-		if pystr.Strip(a.Match) == "" {
-			return failNext("close needs match: text that appears in exactly one open entry", list()+" to see the open entries")
+	case "close", "annotate":
+		if f := x.checkCall(); f != nil {
+			return f
 		}
-		if a.Reopen {
-			return failNext("reopen only applies to annotate", list("action", "annotate", "match", a.Match, "reopen", true))
+		if a.Items == nil {
+			targets = []LogItem{{Match: a.Match, Line: a.Line, Resolution: a.Resolution}}
+			break
 		}
-		if r := pystr.Strip(a.Resolution); r == "" || strings.ContainsAny(r, "\r\n") {
-			return failNext("close needs resolution: one line saying how the entry was resolved",
-				list("action", "close", "match", a.Match, "resolution", "fixed: ..."))
-		}
-	case "annotate":
-		if pystr.Strip(a.Match) == "" {
-			return failNext("annotate needs match: text that appears in exactly one closed entry", list("open_only", false)+" to see the closed entries")
-		}
-		r := pystr.Strip(a.Resolution)
-		switch {
-		case a.Reopen && r != "":
-			return failNext("annotate takes resolution or reopen, not both",
-				list("action", "annotate", "match", a.Match, "resolution", r)+" to rewrite the resolution",
-				list("action", "annotate", "match", a.Match, "reopen", true)+" to reopen the entry")
-		case !a.Reopen && (r == "" || strings.ContainsAny(r, "\r\n")):
-			return failNext("annotate needs resolution, one line that replaces the entry's resolution, or reopen=true to remove it",
-				list("action", "annotate", "match", a.Match, "resolution", "fixed: ..."),
-				list("action", "annotate", "match", a.Match, "reopen", true))
+		// Each item is checked alone, so one refused leaves the rest to close.
+		for i, it := range a.Items {
+			it.Resolution = cmp.Or(it.Resolution, a.Resolution)
+			targets = append(targets, it)
+			f := x.check(it.Match, it.Line, it.Resolution)
+			if f != nil {
+				f.Set("error", fmt.Sprintf("items[%d]: %s", i, f.Str("error")))
+			}
+			refused = append(refused, f)
 		}
 	default:
-		return failNext(fmt.Sprintf("unknown action %q; one of %s", a.Action, strings.Join(LogActions, ", ")), list())
+		return failNext(fmt.Sprintf("unknown action %q; one of %s", a.Action, strings.Join(LogActions, ", ")), x.list())
 	}
 	d, _, why := resolveDoc(v.Loader.Index(false), docID)
 	if d == nil {
@@ -113,7 +327,7 @@ func LogEntries(v *Vault, docID string, a LogArgs) *jsonx.Obj {
 		return failNext(d.DocID+" has no frontmatter block", Call("read_doc", "doc_id", d.DocID))
 	}
 	if a.Action != "list" {
-		return editEntry(v, d, a, head)
+		return editEntries(v, d, newLogEdit(a, d.DocID), head, targets, refused)
 	}
 	matched := []*jsonx.Obj{}
 	for _, e := range sections.Entries(body, head+1) {
@@ -131,9 +345,52 @@ func LogEntries(v *Vault, docID string, a LogArgs) *jsonx.Obj {
 		cutEach(out, "entries", m)
 	}
 	if count == 0 && a.Contains != "" {
-		steer(out, list()+" without contains to see every open entry")
+		steer(out, x.list()+" without contains to see every open entry")
 	}
 	return out
+}
+
+// checkCall refuses a close or annotate whose arguments don't fit together,
+// before the note is read; items are checked one by one after it.
+func (x logEdit) checkCall() *jsonx.Obj {
+	a := x.a
+	example := []*jsonx.Obj{jsonx.New("line", 17, "match", "lesson one", "resolution", "fixed: abc1234"),
+		jsonx.New("line", 18, "match", "lesson two", "resolution", "fixed: def5678")}
+	if a.Items != nil {
+		switch {
+		case a.Action != "close":
+			return failNext("items closes several entries; annotate edits one by match and line", x.call(a.Match, a.Line, a.Resolution))
+		case a.Match != "" || a.Line != 0 || a.Reopen:
+			return failNext("items names each entry itself; give no match, line or reopen with it", x.list("action", "close", "items", example))
+		case len(a.Items) == 0:
+			return failNext("items: give at least one entry to close", x.list("action", "close", "items", example))
+		}
+		return nil
+	}
+	if a.Action == "close" && a.Reopen {
+		return failNext("reopen only applies to annotate", x.list("action", "annotate", "match", a.Match, "reopen", true))
+	}
+	if a.Action == "close" {
+		return x.check(a.Match, a.Line, a.Resolution)
+	}
+	if f := x.check(a.Match, a.Line, ""); f != nil {
+		return f
+	}
+	r := pystr.Strip(a.Resolution)
+	switch {
+	case a.Reopen && r != "":
+		x.a.Reopen = false
+		rewrite := x.call(a.Match, a.Line, r)
+		x.a.Reopen = true
+		return failNext("annotate takes resolution or reopen, not both",
+			rewrite+" to rewrite the resolution", x.call(a.Match, a.Line, "")+" to reopen the entry")
+	case !a.Reopen && (r == "" || strings.ContainsAny(r, "\r\n")):
+		reopen := x
+		reopen.a.Reopen = true
+		return failNext("annotate needs resolution, one line that replaces the entry's resolution, or reopen=true to remove it",
+			x.call(a.Match, a.Line, "fixed: ..."), reopen.call(a.Match, a.Line, ""))
+	}
+	return nil
 }
 
 // splitLog reads d from disk and splits it as the write path does: the
@@ -153,88 +410,94 @@ func (v *Vault) splitLog(d *vault.Doc) (head int, body string, found bool, failu
 	return strings.Count(note.Text[:cut], "\n"), note.Text[cut:], cut > 0, nil
 }
 
-// editEntry edits the one entry a.Match names, through the validated atomic
-// write section edits use: close appends the resolution to an open entry,
-// annotate replaces a closed entry's resolution or, with Reopen, removes it.
-func editEntry(v *Vault, d *vault.Doc, a LogArgs, head int) *jsonx.Obj {
+// editEntries edits the entries targets name in one validated atomic write,
+// the one section edits use. refused holds each target's refusal from
+// before the note was read, nil for one still to find. A close of one
+// answers with that entry; a close of items answers with one result per
+// item, so a refused one leaves the others closed.
+func editEntries(v *Vault, d *vault.Doc, x logEdit, head int, targets []LogItem, refused []*jsonx.Obj) *jsonx.Obj {
 	if v.Profile == nil {
 		return failNext("vault "+strconv.Quote(v.Name)+" has no schema profile", noProfile)
 	}
-	list := func(args ...any) string { return Call("log_entries", append([]any{"doc_id", d.DocID}, args...)...) }
-	resolution := pystr.Strip(a.Resolution)
-	// close works the open entries, annotate the closed ones.
-	want, other := "open", "closed"
-	if a.Action == "annotate" {
-		want, other = "closed", "open"
-	}
-	retry := []any{"action", a.Action, "match", "", "resolution", resolution}
-	if a.Reopen {
-		retry = []any{"action", a.Action, "match", "", "reopen", true}
-	}
-	var edited sections.Entry
+	results := make([]*jsonx.Obj, len(targets))
+	ran, changed := false, false
+	// EditBody may run the edit more than once; each run starts over.
 	out := write.EditBody(v.Loader, d.RelativePath, v.Profile, func(body, _ string) (string, *jsonx.Obj) {
-		var hits []sections.Entry
-		otherHits := 0
-		for _, e := range sections.Entries(body, head+1) {
-			if !containsFold(e.Text, a.Match) {
-				continue
-			}
-			if e.Closed != (want == "closed") {
-				otherHits++
-				continue
-			}
-			hits = append(hits, e)
-		}
-		switch len(hits) {
-		case 1:
-		case 0:
-			msg := "no " + want + " entry contains " + strconv.Quote(a.Match)
-			if otherHits > 0 {
-				msg += fmt.Sprintf("; %d %s entries do", otherHits, other)
-			}
-			return "", failNext(msg, list("contains", a.Match, "open_only", false)+" to see the entries that mention it")
-		default:
-			candidates := []*jsonx.Obj{}
-			for i, e := range hits {
-				if i == maxCandidates {
-					break
-				}
-				candidates = append(candidates, jsonx.New("line", e.Line, "text", e.Text))
-			}
-			retry[3] = candidates[0].Str("text")
-			return "", failNext(fmt.Sprintf("%d %s entries contain %q; give match text only one of them has", len(hits), want, a.Match),
-				list(retry...)+" with the text of the entry you mean").Set("candidates", candidates)
-		}
-		edited = hits[0]
+		ran, changed = false, false
+		clear(results)
+		copy(results, refused)
+		es := sections.Entries(body, head+1)
 		b := sections.NewBody(body)
-		line := strings.TrimRight(b.Lines[edited.Index], " \t\r")
-		text := edited.Text
-		if a.Action == "annotate" {
-			// The resolution is everything after the first mark, as
-			// sections.Entries reads it.
-			before, _, _ := strings.Cut(line, sections.ResolutionMark)
-			line = strings.TrimRight(before, " \t")
-			before, _, _ = strings.Cut(text, sections.ResolutionMark)
-			text = strings.TrimRight(before, " \t")
+		taken := map[int]int{}
+		for i, t := range targets {
+			if results[i] != nil {
+				continue
+			}
+			resolution := pystr.Strip(t.Resolution)
+			e, f := x.pick(es, t.Match, t.Line, resolution)
+			if f == nil {
+				if j, dup := taken[e.Index]; dup {
+					f = failNext(fmt.Sprintf("items[%d]: items[%d] already closes the entry at line %d", i, j, e.Line), x.listed()+" to see the entries")
+				}
+			} else if x.a.Items != nil {
+				f.Set("error", fmt.Sprintf("items[%d]: %s", i, f.Str("error")))
+			}
+			if f != nil {
+				results[i] = f
+				continue
+			}
+			taken[e.Index] = i
+			results[i] = jsonx.New("ok", true, "line", e.Line, "text", x.apply(b, e, resolution))
+			changed = true
 		}
-		if !a.Reopen {
-			line += sections.ResolutionMark + resolution
-			text += sections.ResolutionMark + resolution
+		ran = true
+		if !changed {
+			if x.a.Items == nil {
+				return "", results[0]
+			}
+			return "", jsonx.Fail("nothing to write")
 		}
-		b.Lines[edited.Index] = line
-		edited.Text = text
 		return b.String(), nil
-	}, "action", a.Action)
-	if !out.Failed() {
-		return out.Set("line", edited.Line).Set("text", edited.Text)
+	}, "action", x.a.Action)
+	if x.a.Items == nil {
+		if !out.Failed() {
+			return out.Set("line", results[0].Int("line")).Set("text", results[0].Str("text"))
+		}
+		return guideEdit(v, d, x, out)
 	}
+	if out.Failed() && (!ran || changed) {
+		return guideEdit(v, d, x, out)
+	}
+	var names []string
+	for i, r := range results {
+		if r.Failed() {
+			r.Set("match", targets[i].Match)
+			if targets[i].Line > 0 {
+				r.Set("line", targets[i].Line)
+			}
+			names = append(names, fmt.Sprintf("items[%d]", i))
+		}
+	}
+	if len(names) == 0 {
+		return out.Set("count", len(results)).Set("results", results)
+	}
+	msg := fmt.Sprintf("%d of %d entries were not closed: %s; the others were", len(names), len(results), pystr.Quoted(names))
+	if !changed {
+		msg = fmt.Sprintf("none of the %d entries were closed", len(results))
+	}
+	return failNext(msg, "each refused result's error and next_steps say how to close it; retry those alone").
+		Set("count", len(results)).Set("results", results)
+}
+
+// guideEdit gives a failed write its next steps.
+func guideEdit(v *Vault, d *vault.Doc, x logEdit, out *jsonx.Obj) *jsonx.Obj {
 	return guide(out, func(msg string) []string {
 		if v.outsideWritable(d.RelativePath) {
-			return []string{list() + " to read it; notes in read-only folders are not edited here"}
+			return []string{x.list() + " to read it; notes in read-only folders are not edited here"}
 		}
 		if strings.Contains(msg, "set_frontmatter") {
 			return []string{Call("set_frontmatter", "relative_path", d.RelativePath) + " with the fields the error names, then retry"}
 		}
-		return []string{list() + " to see the entries as they are now, then retry"}
+		return []string{x.list() + " to see the entries as they are now, then retry"}
 	})
 }

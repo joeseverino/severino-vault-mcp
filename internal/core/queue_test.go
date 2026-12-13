@@ -42,9 +42,6 @@ func queueVault(t *testing.T) (string, *core.Vault) {
 	return root, tk.Vault(root)
 }
 
-//go:fix inline
-func text(s string) *string { return new(s) }
-
 func add(t *testing.T, v *core.Vault, project, kind, what string, extra ...func(*core.QueueArgs)) string {
 	t.Helper()
 	a := core.QueueArgs{Action: "add", Project: project, Kind: kind, Text: new(what)}
@@ -84,7 +81,7 @@ func TestTheFirstAddCreatesAQueueThatValidates(t *testing.T) {
 	// The note carries only what a queue note needs, and no H1: its file
 	// name and breadcrumb name it.
 	n := frontmatter.NewNote(note)
-	if got := n.FM.Keys(); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"doc_id", "doc_type", "last_reviewed", "status", "system", "title"}) {
+	if got := n.FM.Keys(); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"doc_id", "doc_type", "last_id", "last_reviewed", "status", "system", "title"}) {
 		t.Fatalf("queue note fields %v", got)
 	}
 	if !strings.HasPrefix(note[n.Offset:], "## Open\n") && !strings.HasPrefix(note[n.Offset:], "\n## Open\n") {
@@ -182,6 +179,85 @@ func TestReadyIsOpenNextWorkWhoseBlockersAreAllClosed(t *testing.T) {
 	}
 }
 
+// ready leads with the highest priority, an item with none between medium
+// and low, and keeps the order items are filed in within one priority, across
+// every queue it reads.
+func TestReadyListsByPriorityThenFileOrder(t *testing.T) {
+	root, v := queueVault(t)
+	rank := func(p string) func(*core.QueueArgs) { return func(a *core.QueueArgs) { a.Priority = new(p) } }
+	plain := add(t, v, "Example Tracker", "next", "No priority")
+	low := add(t, v, "Example Tracker", "next", "Low", rank("low"))
+	high := add(t, v, "Example Tracker", "follow-up", "High", rank("high"))
+	plain2 := add(t, v, "Example Tracker", "next", "No priority either", rank(""))
+	medium := add(t, v, "Example Tracker", "next", "Medium", rank("medium"))
+	high2 := add(t, v, "Example Tracker", "next", "High too", rank("high"))
+	site := add(t, v, "example-site", "next", "Highest elsewhere", rank("highest"))
+	add(t, v, "Example Tracker", "decision", "Not ready", rank("highest"))
+	note, err := os.ReadFile(filepath.Join(root, trackerQueue))
+	if err != nil || !strings.Contains(string(note), "[id:: "+high+"]"+filed+"  [priority:: high]\n") {
+		t.Fatalf("%v\n%s", err, note)
+	}
+	list := func(a core.QueueArgs) []string {
+		a.Action = "list"
+		return ids(mustOK(t, core.Queue(v, a)))
+	}
+	if got := list(core.QueueArgs{Project: "Example Tracker", Ready: true}); !slices.Equal(got, []string{high, high2, medium, plain, plain2, low}) {
+		t.Fatal(got)
+	}
+	if got := list(core.QueueArgs{All: true, Ready: true, Limit: 2}); !slices.Equal(got, []string{site, high}) {
+		t.Fatal(got)
+	}
+	// Without ready, a list keeps the order the items are filed in.
+	if got := list(core.QueueArgs{Project: "Example Tracker", Kind: "next"}); !slices.Equal(got, []string{plain, low, plain2, medium, high2}) {
+		t.Fatal(got)
+	}
+	if got := list(core.QueueArgs{All: true, Priority: new("high")}); !slices.Equal(got, []string{high, high2}) {
+		t.Fatal(got)
+	}
+	if got := list(core.QueueArgs{Project: "Example Tracker", Priority: new("")}); !slices.Equal(got, []string{plain, plain2}) {
+		t.Fatal(got)
+	}
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: low, Priority: new("highest")}))
+	if tk.Get(r, "item.priority") != "highest" {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: high, Priority: new("")}))
+	if tk.Has(r, "item.priority") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Ready: true}))
+	if !slices.Equal(ids(r), []string{low, high2, medium, plain, high, plain2}) || tk.Get(r, "items.0.priority") != "highest" || tk.Has(r, "items.3.priority") {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// A Tasks priority emoji typed in Obsidian reads as the priority, the note
+// stays writable, and an edit of that item writes it as the field.
+func TestATypedPriorityEmojiReadsAsThePriority(t *testing.T) {
+	root, v := queueVault(t)
+	first := add(t, v, "Example Tracker", "next", "Typed")
+	second := add(t, v, "Example Tracker", "next", "Plain")
+	path := filepath.Join(root, trackerQueue)
+	note, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed := strings.Replace(string(note), "[id:: "+first+"]"+filed, "[id:: "+first+"]"+filed+" ⏫", 1)
+	if err := os.WriteFile(path, []byte(typed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Ready: true}))
+	if !slices.Equal(ids(r), []string{first, second}) || tk.Get(r, "items.0.priority") != "high" || tk.Has(r, "unparsed_lines") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: second, Priority: new("highest")}))
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "set", ID: first, Owner: new("alex")}))
+	note, _ = os.ReadFile(path)
+	if !strings.Contains(string(note), "#owner/alex  [id:: "+first+"]"+filed+"  [priority:: high]\n") {
+		t.Fatal(string(note))
+	}
+}
+
 func TestCloseMovesTheLineToClosedAndSetCannotReopenIt(t *testing.T) {
 	root, v := queueVault(t)
 	keep := add(t, v, "Example Tracker", "next", "Stays open")
@@ -199,11 +275,15 @@ func TestCloseMovesTheLineToClosedAndSetCannotReopenIt(t *testing.T) {
 	if strings.Contains(note, "\n\n\n") {
 		t.Fatalf("moving a line left a gap:\n%s", note)
 	}
-	again := core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "something else"})
-	if again.Bool("ok") || !strings.Contains(again.Str("error"), "already closed") {
+	before := tk.Read(t, filepath.Join(root, trackerQueue))
+	// Closed again as closed: the first resolution stands and nothing is written.
+	again := mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "something else"}))
+	if !again.Bool("no_op") || tk.Get(again, "item.resolution") != "example-tracker@abc1234" || tk.Read(t, filepath.Join(root, trackerQueue)) != before {
 		t.Fatal(jsonx.Compact(again))
 	}
-	before := tk.Read(t, filepath.Join(root, trackerQueue))
+	if r := core.Queue(v, core.QueueArgs{Action: "close", ID: done, Status: "dropped", Resolution: "not needed"}); r.Bool("ok") || !strings.Contains(r.Str("error"), "already closed") || !r.Has("next_steps") {
+		t.Fatal(jsonx.Compact(r))
+	}
 	for _, status := range []string{"open", "returned"} {
 		r := core.Queue(v, core.QueueArgs{Action: "set", ID: done, Status: status})
 		if r.Bool("ok") || !strings.Contains(r.Str("error"), "closed") || !r.Has("next_steps") {
@@ -547,15 +627,16 @@ func TestListAllSpansEveryQueueAndMasksFields(t *testing.T) {
 	}
 }
 
-// The default list cuts a long text to its first clause or about 100
-// characters, marked with an ellipsis; asking for text, or the CLI's whole
-// result, gives it as written.
+// The default list gives a text of up to about 300 characters whole and cuts
+// a longer one to its first clause or about 300 characters, marked with an
+// ellipsis; asking for text, or the CLI's whole result, gives it as written.
 func TestTheDefaultListCutsALongTextAndFieldsGiveItWhole(t *testing.T) {
 	_, v := queueVault(t)
-	short := "Ship the store"
-	clause := "Move the store behind one interface for every reader; then retire the old reader, the shim and the flag"
-	words := strings.Repeat("ünïcode word ", 12)
-	for _, s := range []string{short, clause, words} {
+	whole := strings.Repeat("plain word ", 22) + "and more"
+	first := "Move the store behind one interface for every reader, " + strings.TrimSpace(strings.Repeat("the cache and the index ", 3))
+	clause := first + "; " + strings.Repeat("then retire the old reader, the shim and the flag ", 5)
+	words := strings.Repeat("ünïcode word ", 31)
+	for _, s := range []string{whole, clause, words} {
 		add(t, v, "Example Tracker", "next", s)
 	}
 	texts := func(r *jsonx.Obj) []string {
@@ -566,13 +647,13 @@ func TestTheDefaultListCutsALongTextAndFieldsGiveItWhole(t *testing.T) {
 		return out
 	}
 	lean := texts(mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker"})))
-	if lean[0] != short || lean[1] != "Move the store behind one interface for every reader…" {
+	if lean[0] != whole || lean[1] != strings.TrimSpace(first)+"…" {
 		t.Fatalf("%q", lean)
 	}
-	if n := len([]rune(lean[2])); !strings.HasSuffix(lean[2], "…") || !strings.HasPrefix(words, strings.TrimSuffix(lean[2], "…")+" ") || n > 101 || n < 80 {
+	if n := len([]rune(lean[2])); !strings.HasSuffix(lean[2], "…") || !strings.HasPrefix(words, strings.TrimSuffix(lean[2], "…")+" ") || n > 301 || n < 280 {
 		t.Fatalf("%q (%d characters)", lean[2], n)
 	}
-	want := []string{short, clause, strings.TrimSpace(words)}
+	want := []string{whole, strings.TrimSpace(clause), strings.TrimSpace(words)}
 	for _, view := range []core.View{{Fields: []string{"id", "text"}}, {Full: true}} {
 		if got := texts(mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", View: view}))); !slices.Equal(got, want) {
 			t.Fatalf("%+v: %q", view, got)
@@ -580,19 +661,25 @@ func TestTheDefaultListCutsALongTextAndFieldsGiveItWhole(t *testing.T) {
 	}
 }
 
-// contains finds an item by a piece of its id as well as of its text.
+// contains finds an item by a piece of its id as well as of its text, and an
+// id-shaped value names exactly that id, in the id or as a whole token of a
+// text, never a longer id that starts with it.
 func TestContainsMatchesAnItemsIDAsWellAsItsText(t *testing.T) {
 	_, v := queueVault(t)
 	for i := range 12 {
 		add(t, v, "Example Tracker", "next", fmt.Sprintf("Item number %d", i+1))
 	}
-	add(t, v, "example-site", "next", "Mentions ex-1 in its text")
+	add(t, v, "example-site", "next", "Follows ex-1, then ex-10")
+	add(t, v, "example-site", "next", "Names ex-12 and rex-1 and ex-1-2")
 	for _, c := range []struct {
 		contains string
 		want     []string
 	}{
-		{"EX-1", []string{"ex-1", "ex-10", "ex-11", "ex-12", "example-site-1"}},
-		{"12", []string{"ex-12"}},
+		{"EX-1", []string{"ex-1", "example-site-1"}},
+		{"ex-12", []string{"ex-12", "example-site-2"}},
+		{"ex-1-2", []string{"example-site-2"}},
+		{"ex-", []string{"ex-1", "ex-2", "ex-3", "ex-4", "ex-5", "ex-6", "ex-7", "ex-8", "ex-9", "ex-10", "ex-11", "ex-12", "example-site-1", "example-site-2"}},
+		{"12", []string{"ex-12", "example-site-2"}},
 		{"number 7", []string{"ex-7"}},
 	} {
 		r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", All: true, Contains: c.contains, Fields: []string{"id"}}))
@@ -631,6 +718,11 @@ func TestQueueRefusesARestrictedQueue(t *testing.T) {
 	}
 	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", All: true}))
 	if len(ids(r)) != 0 || jsonx.Compact(tk.Get(r, "skipped_restricted")) != `["queue-example-tracker"]` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	// By id, the item a restricted queue holds is missing, and the queue named.
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: "ex-1"}))
+	if len(ids(r)) != 0 || jsonx.Compact(tk.Get(r, "missing")) != `["ex-1"]` || jsonx.Compact(tk.Get(r, "skipped_restricted")) != `["queue-example-tracker"]` {
 		t.Fatal(jsonx.Compact(r))
 	}
 }
@@ -688,6 +780,9 @@ func TestEveryQueueFailureCarriesNextSteps(t *testing.T) {
 		{Action: "list", All: true, Status: "done"},
 		{Action: "list", All: true, Kind: "chore"},
 		{Action: "list", All: true, Fields: []string{"nope"}},
+		{Action: "add", Project: "Example Tracker", Kind: "next", Text: new("x"), Priority: new("urgent")},
+		{Action: "set", ID: id, Priority: new("High")},
+		{Action: "list", All: true, Priority: new("med")},
 	} {
 		r := core.Queue(v, a)
 		if r.Bool("ok") || !r.Has("next_steps") {
@@ -721,5 +816,102 @@ func TestABodyIsALinkToItsNote(t *testing.T) {
 	}
 	if r := core.Queue(v, core.QueueArgs{Action: "set", ID: id, Owner: new("a.b")}); r.Bool("ok") || !strings.Contains(r.Str("error"), "letters, digits") {
 		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// A list by id needs no queue named: each item comes from whichever queue
+// holds it, closed ones too, whole and in the order the ids were given, and
+// an id no queue holds is named in missing.
+func TestListByIDReadsNamedItemsWholeFromAnyQueue(t *testing.T) {
+	_, v := queueVault(t)
+	long := "Move the store behind one interface for every reader; then retire the old reader, the shim and the flag"
+	first := add(t, v, "Example Tracker", "next", long)
+	done := add(t, v, "Example Tracker", "next", "Finished work")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: done, Resolution: "example-tracker@abc1234"}))
+	site := add(t, v, "example-site", "decision", "Pick a color")
+
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: site}))
+	if !slices.Equal(ids(r), []string{site}) || r.Has("missing") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: site + ", " + done + ",ex-404," + first}))
+	if !slices.Equal(ids(r), []string{site, done, first}) {
+		t.Fatalf("not every id, in the order given: %s", jsonx.Compact(r))
+	}
+	if tk.Get(r, "items.1.status") != "closed" || tk.Get(r, "items.2.text") != long {
+		t.Fatal(jsonx.Compact(r))
+	}
+	if jsonx.Compact(tk.Get(r, "missing")) != `["ex-404"]` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	// An explicit status still filters the named items.
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", ID: first + "," + done, Status: "open"}))
+	if !slices.Equal(ids(r), []string{first}) || r.Has("missing") {
+		t.Fatal(jsonx.Compact(r))
+	}
+	refusedWith(t, core.Queue(v, core.QueueArgs{Action: "list", ID: first, Status: "shipped"}), "shipped")
+}
+
+// counts tallies every match by kind and by status, before limit cuts the
+// items, naming only the values that occur.
+func TestCountsTallyEveryMatchBeforeLimit(t *testing.T) {
+	_, v := queueVault(t)
+	for _, s := range []string{"One", "Two", "Three"} {
+		add(t, v, "Example Tracker", "next", s)
+	}
+	add(t, v, "Example Tracker", "decision", "Pick a name")
+	mustOK(t, core.Queue(v, core.QueueArgs{Action: "close", ID: "ex-2", Resolution: "example-tracker@abc1234"}))
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Status: "all", Limit: 1}))
+	if len(ids(r)) != 1 || tk.Get(r, "count") != 4 ||
+		jsonx.Compact(tk.Get(r, "counts")) != `{"kind":{"next":3,"decision":1},"status":{"open":3,"closed":1}}` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	r = mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker", Kind: "decision"}))
+	if jsonx.Compact(tk.Get(r, "counts")) != `{"kind":{"decision":1},"status":{"open":1}}` {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// An id two queues hold, however each line spaces its field, is refused by
+// id naming both projects, never answered from the first.
+func TestAnIDTwoQueuesHoldIsRefusedNamingBoth(t *testing.T) {
+	root, v := queueVault(t)
+	id := add(t, v, "Example Tracker", "next", "Filed here")
+	tk.Doc(t, filepath.Join(root, "01 Projects/example-site/Queue.md"), "doc_id: queue-example-site\ntitle: Q\ndoc_type: queue\nsystem: x\nstatus: active",
+		"## Open\n\n- [ ] Typed by hand #queue/next  [id::"+id+"]\n\n## Closed\n")
+	r := core.Queue(v, core.QueueArgs{Action: "list", ID: id})
+	if r.Bool("ok") || !strings.Contains(r.Str("error"), "Example Tracker") || !strings.Contains(r.Str("error"), "example-site") {
+		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+// A list whose fields leave out body reads no body link, so it builds no
+// vault index; one that asks for body, or for the whole item, resolves it.
+func TestAListWithoutBodyBuildsNoIndex(t *testing.T) {
+	root, v := queueVault(t)
+	v.Loader.Config.CacheSeconds = 3600
+	doc := func(name string) string {
+		tk.Doc(t, filepath.Join(root, "01 Projects/Example Tracker/"+name+".md"),
+			"doc_id: project-"+strings.ToLower(name)+"\ntitle: "+name+"\ndoc_type: architecture_note\nsystem: Example\n"+
+				"environment: other\nstatus: active\nsensitivity: internal", "# "+name+"\n")
+		return "project-" + strings.ToLower(name)
+	}
+	doc("Alpha")
+	tk.Doc(t, filepath.Join(root, trackerQueue), "doc_id: queue-example-tracker\ntitle: Q\ndoc_type: queue\nsystem: Example\nstatus: active",
+		"## Open\n\n- [ ] One ([[Alpha|notes]]) #queue/next  [id:: ex-1]\n- [ ] Two ([[Beta|notes]]) #queue/next  [id:: ex-2]\n\n## Closed\n")
+	r := mustOK(t, core.Queue(v, core.QueueArgs{Action: "list", Project: "Example Tracker"}))
+	if len(ids(r)) != 2 || jsonx.Compact(tk.Get(r, "items.0.text")) != `"One"` {
+		t.Fatal(jsonx.Compact(r))
+	}
+	// An index built by that list is trusted for the cache window, and would
+	// lack this note.
+	beta := doc("Beta")
+	for _, a := range []core.QueueArgs{{Fields: []string{"id", "body"}}, {Full: true}} {
+		a.Action, a.Project = "list", "Example Tracker"
+		r = mustOK(t, core.Queue(v, a))
+		if tk.Get(r, "items.1.body") != beta {
+			t.Fatalf("%+v: %s", a, jsonx.Compact(r))
+		}
+		v.Loader.Index(true)
 	}
 }

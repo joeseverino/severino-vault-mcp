@@ -9,6 +9,7 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/clock"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/frontmatter"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
 	tk "github.com/joeseverino/severino-vault-mcp/v3/internal/testkit"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
@@ -208,5 +209,37 @@ func TestAnUpdateRefusesEveryProblemItIntroduces(t *testing.T) {
 	tk.Doc(t, filepath.Join(root, legacy), strings.NewReplacer("note-example", "note-legacy", "environment: other", "environment: moon").Replace(front("runbook")), "# Legacy\n")
 	if r := write.SetFrontmatter(l, legacy, write.With("title", "Legacy Notes"), schema.Labs); !r.Bool("ok") {
 		t.Fatal(jsonx.Compact(r))
+	}
+}
+
+func TestABlockCreateNamesEveryProblemAtOnce(t *testing.T) {
+	root := tk.Dir(t)
+	for _, id := range []string{"report-pick-a-broker", "report-pick-a-store", "note-pick-a-name"} {
+		tk.Doc(t, filepath.Join(root, "02 Infrastructure", id+".md"), "doc_id: "+id+"\ntitle: "+id+
+			"\ndoc_type: decision_record\nsystem: homelab\nenvironment: other\nstatus: active\nsensitivity: internal\nlast_reviewed: 2026-01-01", "# "+id+"\n")
+	}
+	p := filepath.Join(root, "02 Infrastructure", "pick-a-queue.md")
+	tk.Write(t, p, "# Pick A Queue\n")
+	r := write.SetFrontmatter(tk.Loader(root), "02 Infrastructure/pick-a-queue.md",
+		write.With("title", "Pick A Queue", "doc_type", "decision_record", "sensitivity", "secret").Unsetting("tags"), schema.Labs)
+	msg := r.Str("error")
+	for _, want := range []string{
+		"no frontmatter yet; creating one needs doc_id, system",
+		"doc_id is needed: it starts with one of " + pystr.Quoted(schema.Labs.DocIDPrefixes),
+		`decision_record docs here use "report-" (2 of 3)`,
+		`sensitivity "secret" not in`,
+		"no frontmatter yet; unset only applies to an update",
+	} {
+		if r.Bool("ok") || !strings.Contains(msg, want) {
+			t.Errorf("want %q in %s", want, jsonx.Compact(r))
+		}
+	}
+	for _, unwanted := range []string{"must start with", "missing required field"} {
+		if strings.Contains(msg, unwanted) {
+			t.Errorf("an absent field is named once, not as %q: %s", unwanted, msg)
+		}
+	}
+	if tk.Read(t, p) != "# Pick A Queue\n" {
+		t.Fatal("refused create wrote the file")
 	}
 }

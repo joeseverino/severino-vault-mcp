@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,7 +20,9 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/schema"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vaults"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/write"
 )
 
 // Instructions is the server's guidance to the model.
@@ -66,8 +69,22 @@ func Serve(ctx context.Context, env config.Env, log io.Writer) error {
 	}
 	reg := vaults.Build(ctx, env, log)
 	defer reg.Close()
+	return serve(ctx, reg, os.Stdin, os.Stdout, resumed, log)
+}
+
+// startIndex begins building a vault's index without waiting for it.
+var startIndex = func(l *vault.Loader) { go l.Index(false) }
+
+// serve answers one session over in and out until ctx ends. Each vault's
+// index starts building before the session connects, so the first call of a
+// client that never sends notifications/initialized (a stateless one, or one
+// a handoff resumed) finds it building or ready.
+func serve(ctx context.Context, reg *vaults.Registry, in io.Reader, out io.Writer, resumed *handoff, log io.Writer) error {
+	for _, v := range reg.Vaults {
+		startIndex(v.Loader)
+	}
 	bin := watchBinary()
-	f := newFront(os.Stdin, os.Stdout, bin, log)
+	f := newFront(in, out, bin, log)
 	f.takeOver = func(h handoff) error { return bin.takeOver(h, reg.Close) }
 	opts := &mcp.ServerSessionOptions{}
 	if resumed != nil {
@@ -80,7 +97,7 @@ func Serve(ctx context.Context, env config.Env, log io.Writer) error {
 	}
 	if resumed != nil {
 		fmt.Fprintf(log, "severino-vault-mcp: build %s took over the session from the binary it replaced\n", Version())
-		if err := f.toolsChanged(); err != nil {
+		if err := f.listsChanged(); err != nil {
 			return err
 		}
 	}
@@ -105,15 +122,13 @@ func newServer(reg *vaults.Registry, log io.Writer, bin *binaryWatch) *mcp.Serve
 	instructions := strings.Join(append([]string{Instructions}, reg.Instructions...), "\n")
 	s := mcp.NewServer(&mcp.Implementation{Name: "severino-vault-mcp", Version: Version()},
 		&mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{},
-			// Each vault's index builds once the client is connected, so the
-			// first search finds it ready and the handshake never waits on it.
-			InitializedHandler: func(context.Context, *mcp.InitializedRequest) {
-				for _, v := range reg.Vaults {
-					go v.Loader.Index(false)
-				}
-			}})
-	h := &handlers{reg: reg, bin: bin}
+			// Every vault's docs, and a provider's tool names, are one
+			// person's, so no shared cache may keep an answer. This runs
+			// under the server's lock and must not call back into it.
+			SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.CacheScope = "private" }})
+	h := &handlers{reg: reg, bin: bin, log: log}
 	taken := h.registerCore(s)
+	h.registerPrompts(s)
 	for _, p := range reg.Providers {
 		for _, tool := range p.Tools {
 			if taken[tool.Name] {
@@ -123,7 +138,7 @@ func newServer(reg *vaults.Registry, log io.Writer, bin *binaryWatch) *mcp.Serve
 			taken[tool.Name] = true
 			p := p
 			t := *tool
-			addTool(s, &t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			addTool(s, &t, argRules{}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return p.Call(ctx, t.Name, req.Params.Arguments)
 			})
 		}
@@ -149,7 +164,6 @@ func (h *handlers) registerCore(s *mcp.Server) map[string]bool {
 		h.add(s, t)
 		taken[t.name] = true
 	}
-	h.addResources(s)
 	return taken
 }
 
@@ -164,6 +178,7 @@ type coreTool struct {
 type handlers struct {
 	reg *vaults.Registry
 	bin *binaryWatch
+	log io.Writer
 }
 
 // fields are the frontmatter fields every vault's profile declares.
@@ -175,6 +190,55 @@ func (h *handlers) fields() []schema.Field {
 		}
 	}
 	return schema.Union(profiles...)
+}
+
+// scoped are the core tools whose frontmatter arguments differ by vault, and
+// how each derives them from a field list.
+var scoped = map[string]func([]schema.Field) []write.Arg{"set_frontmatter": setArgs, "write_doc": createArgs}
+
+// rules are a core tool's checks beyond its schema: a frontmatter tool's
+// arguments narrowed to the ones its call's vault takes (every argument but
+// the frontmatter ones, and that vault's profile's frontmatter ones), and
+// write_doc's create refusal.
+func (h *handlers) rules(t coreTool) argRules {
+	var r argRules
+	if t.name == "write_doc" {
+		r.refusal = h.createRefusal
+	}
+	derive, ok := scoped[t.name]
+	if !ok {
+		return r
+	}
+	declared, _ := declaredArgs(t.input)
+	every := map[string]bool{}
+	for _, a := range derive(h.fields()) {
+		every[a.Key] = true
+	}
+	r.scope = func(raw json.RawMessage) ([]string, string) {
+		var args struct {
+			Vault *string `json:"vault"`
+		}
+		name := vaults.DefaultVault
+		if json.Unmarshal(raw, &args) == nil && args.Vault != nil {
+			name = *args.Vault
+		}
+		v := h.reg.Lookup(name)
+		if v == nil || v.Profile == nil {
+			return nil, ""
+		}
+		valid := []string{}
+		for _, a := range derive(v.Profile.Settable()) {
+			valid = append(valid, a.Key)
+		}
+		for _, k := range declared {
+			if !every[k] {
+				valid = append(valid, k)
+			}
+		}
+		slices.Sort(valid)
+		return valid, name
+	}
+	return r
 }
 
 // vault is the vault a call names, or nil with the refusal recorded on p.
@@ -193,17 +257,20 @@ func (h *handlers) vault(p *params) *core.Vault {
 func (h *handlers) add(s *mcp.Server, t coreTool) {
 	tool := &mcp.Tool{Name: t.name, Description: t.desc, InputSchema: t.input, Annotations: annotations[t.name],
 		OutputSchema: outputSchemas[t.name], Meta: toolMeta[t.name]}
-	addTool(s, tool, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	addTool(s, tool, h.rules(t), func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		p, err := parseParams(req.Params.Arguments)
 		if err != nil {
-			return argFailure(tool, req.Params.Arguments, err), nil
+			return argFailure(tool, req.Params.Arguments, err, nil), nil
 		}
 		o, err := t.run(p)
 		if err != nil {
-			return argFailure(tool, req.Params.Arguments, err), nil
+			return argFailure(tool, req.Params.Arguments, err, nil), nil
 		}
 		if w := h.bin.takeWarning(); w != "" {
 			o.Set("warning", w)
+		}
+		if keys := undeclared(t.name, o); len(keys) > 0 {
+			fmt.Fprintf(h.log, "%s%s: %s\n", undeclaredLine, t.name, pystr.Quoted(keys))
 		}
 		return result(o), nil
 	})
@@ -213,35 +280,4 @@ func (h *handlers) add(s *mcp.Server, t coreTool) {
 // (isError), the standard signal a client acts on without reading ok.
 func result(o *jsonx.Obj) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: core.Text(o)}}, StructuredContent: o, IsError: o.Failed()}
-}
-
-func (h *handlers) addResources(s *mcp.Server) {
-	read := func(uri, docID string, vaultName string) (*mcp.ReadResourceResult, error) {
-		v := h.reg.Lookup(vaultName)
-		if v == nil {
-			return nil, fmt.Errorf("unknown vault %q; one of %s", vaultName, pystr.Quoted(h.reg.Names()))
-		}
-		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: "text/markdown", Text: core.RenderDoc(v, docID)}}}, nil
-	}
-	s.AddResourceTemplate(&mcp.ResourceTemplate{
-		URITemplate: "vault://{vault}/quick-index", Name: "quick-index", Title: "Vault Quick Index",
-		Description: "A vault's navigation hub for broad 'how do I' or 'where do I look' questions.", MIMEType: "text/markdown",
-	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		uri := req.Params.URI
-		rest, _ := strings.CutPrefix(uri, "vault://")
-		name, _ := strings.CutSuffix(rest, "/quick-index")
-		return read(uri, core.QuickIndexDocID, name)
-	})
-	s.AddResourceTemplate(&mcp.ResourceTemplate{
-		URITemplate: "vault://{vault}/doc/{doc_id}", Name: "vault-doc", Title: "Vault doc by doc_id",
-		Description: "One indexed doc's markdown body, or an advisory plus metadata when restricted.", MIMEType: "text/markdown",
-	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		uri := req.Params.URI
-		rest, _ := strings.CutPrefix(uri, "vault://")
-		name, docID, ok := strings.Cut(rest, "/doc/")
-		if !ok {
-			return nil, mcp.ResourceNotFoundError(uri)
-		}
-		return read(uri, docID, name)
-	})
 }

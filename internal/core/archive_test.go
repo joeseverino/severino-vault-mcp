@@ -97,8 +97,8 @@ func TestALiveDocKeepsItsDocIDOverAnArchivedCopy(t *testing.T) {
 	runbook(t, root, "03 Runbooks/Rotate Widget Keys.md", "rb-rotate-widget-keys", "Rotate Widget Keys", "active")
 	runbook(t, root, "99 Archive/Rotate Widget Keys (old).md", "rb-rotate-widget-keys", "Rotate Widget Keys (old)", "archived")
 	v := tk.Vault(root)
-	read := core.ReadDoc(v, "rb-rotate-widget-keys", core.ReadArgs{Fields: []string{"obsidian_path"}})
-	if read.Str("obsidian_path") != "03 Runbooks/Rotate Widget Keys.md" {
+	read := core.ReadDoc(v, "rb-rotate-widget-keys", core.ReadArgs{Fields: []string{"relative_path"}})
+	if read.Str("relative_path") != "03 Runbooks/Rotate Widget Keys.md" {
 		t.Fatal(jsonx.Compact(read))
 	}
 }

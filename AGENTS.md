@@ -8,19 +8,15 @@ TOML parser; nothing else.
 
 ## Principles
 
-- Use what exists before building: a platform built-in (Claude Code, MCP, Go's
-  standard library, mise), a proven tool, or a primitive already in this repo.
-  Build only what nothing proven does, and say what was checked.
 - Prefer an open standard over a house format wherever one fits: MCP, JSON
   Schema, AIP-161 field masks, Agent Skills, Obsidian Tasks and Dataview fields,
   POSIX locks, ISO 8601. A house format needs a reason no standard covers.
 - Decide formats before data exists: changing a shape after notes carry it is a
   migration.
-- Emit once, derive everywhere: each fact, rule or shape has one source here
-  (`schema` for field rules and the settable frontmatter fields, `fsx.Vault.Update` for writes, `core/fields.go` for
-  masks, `core/next.go` for next steps, the command table for CLI surfaces) and
-  everything else derives from it. A second copy is a defect; remove it and add
-  the guard that stops a third. Source guards live in `internal/archtest`
+- Each fact's one source: `schema` for field rules and the settable
+  frontmatter fields, `fsx.Vault.Update` for writes, `core/fields.go` for
+  masks, `core/next.go` for next steps, the command table for CLI surfaces.
+  Source guards live in `internal/archtest`
   (`sections.Slugify` is the one slug function: `TestOneSlugFunction`;
   `sections.Body` splits a body and finds and edits its sections:
   `TestOneBodySplitter`; `fsx.Vault.ReadNote`/`frontmatter.ReadFile` read and
@@ -31,7 +27,16 @@ TOML parser; nothing else.
   `TestOneUnderCheck`; `core.resolveDoc` turns the doc reference every tool
   takes (doc_id, title or vault path) into a doc: `TestOneDocResolver`;
   `pystr.Quoted` writes a list into a message, and no fmt call formats a
-  slice: `TestListsReachTextThroughQuoted`).
+  slice: `TestListsReachTextThroughQuoted`; an enum's "must be one of"
+  wording is spelled only in `schema`, and every other message calls
+  `schema.NotIn` or `Profile.FieldError`: `TestEnumWordingHasOneHome`;
+  `core.Concepts` names each idea the tools share by one word, and no tool
+  argument, result key or CLI argument is one of its synonyms:
+  `TestOneNamePerConcept`; `sections.SplitResolution` and `sections.Resolve`
+  read and write a log entry's resolution at its last mark:
+  `TestOneResolutionMark`; `core.lineParses` parses a queue line once per
+  call, so internal/core never changes a queue item's map or slice in
+  place: `TestParsedItemsAreNeverChangedInPlace`).
 
 ## Shape
 
@@ -39,7 +44,7 @@ TOML parser; nothing else.
 cmd/severino-vault-mcp   main: cli.Main
 sources.go               embeds the Go sources --fingerprint hashes
 internal/cli             command table -> parsing, --help, describe; one runner per subcommand
-internal/mcpserver       the server: core tools, resources, provider passthrough
+internal/mcpserver       the server: core tools, provider passthrough
 internal/vaults          composes vaults: labs, edu (config present), providers
 internal/provider        connects a provider: profile resource, tools, instructions
 internal/core            the 8 shared tools, transport-free (the MCP adapter and tests both call these)
@@ -86,8 +91,8 @@ docs/                    architecture, safety model, tool contract, testing and 
   Code plugin (`.claude-plugin/plugin.json`, `.mcp.json`).
 - `tests/golden/`: `schema.json`, `labs.schema.json` (`schema --json-schema`,
   the interface for off-the-shelf validators and editors), `cli-describe.json`,
-  `mcp-tools.txt`. A diff there is a deliberate contract change; regenerate
-  with the binary. The JSON Schema derives from `Profile.Settable`; a test
+  `mcp-tools.txt`, `mcp-prompts.txt`. A diff there is a deliberate contract
+  change; regenerate with the binary. The JSON Schema derives from `Profile.Settable`; a test
   holds it to `Profile.Check`'s verdict on every fixture doc.
 - README's tool table, between its `tools:begin`/`tools:end` markers, is
   generated from the registered tools (name and the description's first
@@ -115,9 +120,20 @@ docs/                    architecture, safety model, tool contract, testing and 
   `handoffReady`, so an older process refuses the takeover and keeps serving.
 - The work queue (`queue` tool and CLI, `docs/ai-tool-contract.md#work-queue`):
   the item line grammar in `internal/queue`, the `queue_prefix` and `repos`
-  keys of a project's `index.md`, and the CLI's flags and compact JSON are
-  read by editor and agent hooks and by HQ. Changing any of them is a
-  contract change for those callers; keep `Parse(Format(item)) == item`.
+  keys of a project's `index.md`, the queue note's `last_id` (the whole
+  largest id its prefix reached), the CLI's flags and compact JSON, and the
+  order of a `ready` list (by priority, then as filed), and the
+  resolutions a merge and a move close the old item with (`merged into
+  <id>`, `moved to <id>`) are read by editor and agent hooks and by HQ.
+  Changing any of them is a contract change for those callers; keep
+  `Parse(Format(item)) == item`. Every new item's id comes from
+  `queueStore.allocator`, which counts every queue note's ids and
+  `last_id`; `queueStore.change` raises `last_id` in the same locked write
+  as the body that passes it, and is its only writer (`schema.Field.WrittenBy`
+  keeps `set_frontmatter` off it). A write across queue notes goes one note at
+  a time through `queueStore.change`, the note that gains the work first
+  and the old item's close last, so a failure between them leaves a
+  duplicate, never a lost item.
 
 ## Safety
 

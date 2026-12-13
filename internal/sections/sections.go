@@ -273,16 +273,23 @@ func ParseCap(body string, bodyStartLine, cap int) []Section {
 		blocks = append(blocks, block{text, 2, text, lines[start:end], bodyStartLine + start, 0})
 	}
 
+	// A section's body is a stretch of the body it was parsed from, never a
+	// copy: an index holds every doc's sections beside its body.
+	offset := make([]int, len(lines)+1)
+	for i, line := range lines {
+		offset[i+1] = offset[i] + len(line) + 1
+	}
 	s := &slugger{counts: map[string]int{}}
 	var out []Section
 	for _, b := range blocks {
 		for _, sub := range subsplit(b, cap) {
+			at := sub.startLine - bodyStartLine
 			out = append(out, Section{
 				Heading:     sub.heading,
 				Slug:        s.unique(Slugify(sub.headingPath)),
 				HeadingPath: sub.headingPath,
 				Level:       sub.level,
-				Body:        strings.Join(sub.lines, "\n"),
+				Body:        body[offset[at] : offset[at+len(sub.lines)]-1],
 				StartLine:   sub.startLine,
 				Part:        sub.part,
 			})

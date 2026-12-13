@@ -38,7 +38,7 @@ cache; a pull request reads it. `check` runs every `check:*` task and
   `check:modules` (`go mod tidy -diff`, `go mod verify`),
   `check:tasks` (`mise tasks validate`), `check:test` (`-race`), `check:govulncheck`,
   `check:lint` (golangci-lint), `golden` (the contract snapshots);
-- `check:shellcheck` and `check:actionlint` over the scripts and workflows;
+- `check:shellcheck` and `check:workflows` (jactionlint) over the scripts and workflows;
 - `check:secrets`, `check:build-output` and `check:conflict-copies`, which
   refuse a tracked `.env`, build output, or a file named like a sync
   conflict copy (`name 2.md`).
@@ -105,8 +105,9 @@ the standard library.
 - Daily notes, the brief, `doctor`, the edu dataset, the HQ manifest.
 - The CLI: parsing, exit codes, `describe`, every subcommand.
 - The MCP server: vault composition (labs only, labs+edu, with a provider),
-  the `vault` argument's schema, labs overrides never reaching edu, resources,
-  and provider passthrough against a fake provider process.
+  the `vault` argument's schema, labs overrides never reaching edu, no
+  resources advertised, and provider passthrough against a fake provider
+  process.
 - Reproducibility of `examples/sample-vault`.
 
 ## Sample Vault Reproducibility
@@ -117,10 +118,10 @@ SVMC_VAULT_PATH=examples/sample-vault go run ./cmd/severino-vault-mcp
 
 Expected:
 
-- `vault://labs/quick-index` returns the demo navigation hub.
-- `vault://labs/doc/rb-generate-internal-cert` returns the sample certificate runbook.
+- `read_doc("report-playbook-mcp-index")` returns the demo navigation hub.
+- `read_doc("rb-generate-internal-cert")` returns the sample certificate runbook.
 - `find("generate internal certificate")` ranks `rb-generate-internal-cert` first.
-- `vault://labs/doc/infra-offline-ca` withholds the body because the doc is `restricted`.
+- `read_doc("infra-offline-ca")` withholds the body because the doc is `restricted`.
 - `read_doc("infra-offline-ca", include_restricted=True)` still requires a Touch ID approval.
 
 ## CI Security Signal

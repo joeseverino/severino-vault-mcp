@@ -49,12 +49,14 @@ var toolMeta = map[string]mcp.Meta{
 // every result shares, then the tool's own keys. Every key is optional, since
 // a failure is {"ok": false, "error": ...} in the same object; the record
 // fields come from the same declarations the field masks check against.
+// warning is in the envelope because the server sets it on any tool's answer
+// once its binary has been replaced.
 var outputSchemas = map[string]json.RawMessage{
 	"find": outSchema(jsonx.New(
-		"mode", ty("string"), "filters", ty("object"),
+		"by", ty("string"), "filters", ty("object"),
 		"fallback", ty("string"), "match_count", ty("integer"), "words", textList(), "ranking", ty("string"),
 		"exact_match", jsonx.New("type", "object", "properties", jsonx.New("doc_id", ty("string"), "matched", ty("string"))),
-		"recommended", ty("object"), "hits", records(core.HitFields), "warning", ty("string"),
+		"recommended", ty("object"), "hits", records(core.HitFields),
 		"truncated", jsonx.New("type", "object", "properties", jsonx.New(
 			"budget_chars", ty("integer"), "snippets_trimmed", ty("boolean"), "hits_dropped", ty("integer"))),
 	)),
@@ -64,58 +66,130 @@ var outputSchemas = map[string]json.RawMessage{
 		"sections", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"section", ty("string"), "heading_path", ty("string"), "body", ty("string")))),
 		"truncated", ty("boolean"), "lead", ty("string"),
-		"section_error", ty("string"), "candidates", textList(), "available_sections", jsonx.New("type", "array", "items", ty("object")),
+		// candidates are the section names a missed section is close to, or
+		// the docs an ambiguous reference names.
+		"section_error", ty("string"), "candidates", jsonx.New("type", "array", "items", jsonx.New("anyOf", []any{ty("string"),
+			jsonx.New("type", "object", "properties", jsonx.New("doc_id", ty("string"), "title", ty("string"), "relative_path", ty("string")))})),
+		"available_sections", jsonx.New("type", "array", "items", ty("object")),
 		"ambiguous", ty("boolean"), "paths", textList(),
-		"alias_hint", ty("string"), "warning", ty("string"),
+		"alias_hint", ty("string"),
 	))),
 	"log_entries": outSchema(jsonx.New(
 		"vault", ty("string"), "doc_id", ty("string"),
 		"count", ty("integer"), "entries", records(core.EntryFields),
 		"candidates", jsonx.New("type", "array", "items", ty("object")),
 		"relative_path", ty("string"), "action", ty("string"), "line", ty("integer"), "text", ty("string"),
-		"no_op", ty("boolean"), "wrote_bytes", ty("integer"), "next_step", ty("string"),
+		"no_op", ty("boolean"), "wrote_bytes", ty("integer"),
+		// results answers items: each entry closed, or why it was not.
+		"results", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
+			"ok", ty("boolean"), "line", ty("integer"), "text", ty("string"), "match", ty("string"),
+			"error", ty("string"), "next_steps", textList(), "candidates", jsonx.New("type", "array", "items", ty("object"))))),
 	)),
 	"queue": outSchema(jsonx.New(
 		"id", ty("string"), "project", ty("string"), "doc_id", ty("string"),
-		"relative_path", ty("string"), "exists", ty("boolean"), "created_queue", ty("boolean"), "fallback", ty("string"), "warning", ty("string"),
+		"relative_path", ty("string"), "exists", ty("boolean"), "created_queue", ty("boolean"), "fallback", ty("string"),
 		// item is one of items; the reference keeps the item shape out of tools/list twice.
 		"item", jsonx.New("$ref", "#/properties/items/items"), "no_op", ty("boolean"),
-		"owner", ty("string"), "count", ty("integer"), "items", records(core.QueueItemFields),
+		// agent and owner name who holds an item a claim was refused.
+		"agent", ty("string"), "owner", ty("string"),
+		"count", ty("integer"), "counts", jsonx.New("type", "object", "properties", jsonx.New("kind", tally(), "status", tally())),
+		"items", records(core.QueueItemFields), "missing", textList(),
 		"skipped_restricted", textList(), "unparsed_lines", ty("integer"),
+		// A merge or a move: the old item as it closed, the items whose
+		// blocked_by now name the one that carries the work, and, for one
+		// that failed part way, the step that failed and what came before it.
+		"merged", closedItem(), "moved", closedItem(), "dependents", textList(),
+		"failed_step", ty("string"), "written", textList(),
 		"results", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"ok", ty("boolean"), "id", ty("string"), "project", ty("string"), "status", ty("string"), "resolution", ty("string"),
 			"no_op", ty("boolean"), "warning", ty("string"), "error", ty("string"), "next_steps", textList()))),
 	)),
-	"set_frontmatter": outSchema(nil),
-	"write_doc":       outSchema(nil),
+	"set_frontmatter": outSchema(writeProps().Merge(jsonx.New("changed_fields", textList(), "message", ty("string")))),
+	// candidates are the heading paths an ambiguous heading matches,
+	// subsections the ones a replaced section would drop, and count and
+	// sections how often and where an ambiguous old_text occurs.
+	"write_doc": outSchema(writeProps().Merge(jsonx.New(
+		"action", ty("string"), "heading", ty("string"),
+		"candidates", textList(), "subsections", textList(), "count", ty("integer"), "sections", textList()))),
 	"move_doc": outSchema(jsonx.New(
-		"doc_id", ty("string"), "from", ty("string"), "to", ty("string"),
+		"doc_id", ty("string"),
 		"folder", jsonx.New("type", "object", "properties", jsonx.New("from", ty("string"), "to", ty("string"))),
-		"links", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties",
-			jsonx.New("relative_path", ty("string"), "count", ty("integer")))),
-		"skipped_restricted", textList(), "failed", textList(),
-	).Merge(movePlanProps())),
-	"move_folder": outSchema(jsonx.New(
-		"from", ty("string"), "to", ty("string"),
+	).Merge(moveProps())),
+	"move_folder": outSchema(moveProps()),
+}
+
+// declaredKeys are the top-level keys each core tool's output schema declares.
+var declaredKeys = func() map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for name, raw := range outputSchemas {
+		var s struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			panic(err)
+		}
+		out[name] = map[string]bool{}
+		for k := range s.Properties {
+			out[name][k] = true
+		}
+	}
+	return out
+}()
+
+// undeclaredLine starts the log line naming the keys a result carries that
+// its tool's output schema leaves out. The schemas stay open on the wire: a
+// client validates structuredContent against them and refuses the whole
+// answer over one missed key, so the server names the key on its log and the
+// tests fail on that line.
+const undeclaredLine = "severino-vault-mcp: result keys missing from the output schema of "
+
+// undeclared lists the top-level keys of a tool's result that its output
+// schema does not declare.
+func undeclared(tool string, o *jsonx.Obj) []string {
+	var keys []string
+	for _, k := range o.Keys() {
+		if !declaredKeys[tool][k] {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// writeProps are what a set_frontmatter or write_doc write reports.
+func writeProps() *jsonx.Obj {
+	return jsonx.New("no_op", ty("boolean"), "doc_id", ty("string"), "relative_path", ty("string"),
+		"wrote_bytes", ty("integer"))
+}
+
+// moveProps are what move_doc and move_folder share: the move, the links it
+// rewrote, the writes that failed with the calls that repair them, and the
+// plan a dry run reports. A doc moved with its folder moves a project as a
+// folder move does.
+func moveProps() *jsonx.Obj {
+	return jsonx.New("dry_run", ty("boolean"), "from", ty("string"), "to", ty("string"),
 		"files", ty("integer"), "docs", ty("integer"),
+		"moves", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
+			"from", ty("string"), "to", ty("string")))),
 		"links", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties",
 			jsonx.New("relative_path", ty("string"), "count", ty("integer")))),
-		"skipped_restricted", textList(),
+		"archive_updates", textList(), "skipped_restricted", textList(),
 		"project", jsonx.New("type", "object", "properties", jsonx.New(
 			"from", ty("string"), "to", ty("string"), "related_projects", textList(), "related_projects_skipped", textList(),
 			"queue", jsonx.New("type", "object", "properties", jsonx.New("doc_id", ty("string"), "relative_path", ty("string"), "title", ty("string"))),
 			"queue_prefix", ty("string"))),
 		"failed", textList(),
-	).Merge(movePlanProps())),
-}
-
-func movePlanProps() *jsonx.Obj {
-	return jsonx.New("dry_run", ty("boolean"), "archive_updates", textList(),
-		"moves", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
-			"from", ty("string"), "to", ty("string")))),
 		"repairs", jsonx.New("type", "array", "items", jsonx.New("type", "object", "properties", jsonx.New(
 			"tool", jsonx.New("enum", []string{"set_frontmatter", "write_doc"}), "arguments", ty("object")))))
 }
+
+// closedItem is an item as a close, merge or move left it.
+func closedItem() *jsonx.Obj {
+	return jsonx.New("type", "object", "properties", jsonx.New(
+		"id", ty("string"), "project", ty("string"), "status", ty("string"), "resolution", ty("string")))
+}
+
+// tally counts items by one field's value.
+func tally() *jsonx.Obj { return jsonx.New("type", "object", "additionalProperties", ty("integer")) }
 
 func ty(t any) *jsonx.Obj { return jsonx.New("type", t) }
 
@@ -143,6 +217,6 @@ func fieldProps(fs []core.Field) *jsonx.Obj {
 }
 
 func outSchema(props *jsonx.Obj) json.RawMessage {
-	envelope := jsonx.New("ok", ty("boolean"), "error", ty("string"), "next_steps", textList()).Merge(props)
+	envelope := jsonx.New("ok", ty("boolean"), "error", ty("string"), "next_steps", textList(), "warning", ty("string")).Merge(props)
 	return json.RawMessage(jsonx.Compact(jsonx.New("type", "object", "properties", envelope)))
 }

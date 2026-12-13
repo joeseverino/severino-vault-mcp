@@ -164,6 +164,9 @@ func describe(f Field) string {
 	if f.DocRef {
 		parts = append(parts, "Names the doc_id of another doc in the vault.")
 	}
+	if f.WrittenBy != "" {
+		parts = append(parts, "Written by the "+f.WrittenBy+" tool, never by hand.")
+	}
 	return strings.Join(parts, " ")
 }
 

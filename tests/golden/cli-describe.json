@@ -192,14 +192,14 @@
         {
           "name": "relative_path",
           "positional": true,
-          "required": true,
-          "help": "The doc: its doc_id (from `find`), its title, or its vault path. A file without frontmatter yet goes by its vault path."
+          "required": false,
+          "help": "The doc: its doc_id (from `find`), its title, or its vault path. A file without frontmatter yet goes by its vault path. Omit to name the doc by --doc-id."
         },
         {
           "name": "--doc-id",
           "positional": false,
           "required": false,
-          "help": "Stable id; required to create, and fixed once set. Unique.",
+          "help": "Without relative_path, the doc to edit: its doc_id (from `find`), its title, or its vault path. With relative_path naming a file without frontmatter, the id it is registered under; fixed once set.",
           "flags": [
             "--doc-id"
           ],
@@ -502,15 +502,15 @@
     },
     {
       "name": "write-doc",
-      "summary": "Create a registered doc, replace, append to or delete one section of its body, or replace one passage of it, with the markdown body on stdin (no frontmatter; none for delete_section and replace_text). The MCP write_doc tool: create validates the new frontmatter with the rules validate checks; the edit modes keep the frontmatter except last_reviewed, which becomes today. Restricted docs are refused.",
+      "summary": "Create a registered doc, replace, append to or delete one section of its body, or replace one passage of it, with the markdown body on stdin (no frontmatter; none for delete_section and replace_text). The MCP write_doc tool: create validates the new frontmatter with the rules validate checks; the edit actions keep the frontmatter except last_reviewed, which becomes today. Restricted docs are refused.",
       "args": [
         {
-          "name": "--mode",
+          "name": "--action",
           "positional": false,
           "required": false,
           "help": "create (default), replace_section, append_section, delete_section (no stdin) or replace_text (no stdin).",
           "flags": [
-            "--mode"
+            "--action"
           ],
           "takes_value": true
         },
@@ -538,7 +538,7 @@
           "name": "--heading",
           "positional": false,
           "required": false,
-          "help": "The section to edit (section modes), or to search (replace_text): a heading path or section slug as find and the read_doc outline give them, or a unique heading text; \"\" for the text before the first heading.",
+          "help": "The section to edit (section actions), or to search (replace_text): a heading path or section slug as find and the read_doc outline give them, or a unique heading text; \"\" for the text before the first heading.",
           "flags": [
             "--heading"
           ],
@@ -867,7 +867,7 @@
     },
     {
       "name": "log-entries",
-      "summary": "List an append-only log note's entries (one top-level bullet each), close one by appending ' → <resolution>' to its line, or annotate a closed one: replace its resolution, or reopen it. The MCP log_entries tool: close needs --match to name exactly one open entry, annotate one closed entry, and both write like a section edit.",
+      "summary": "List an append-only log note's entries (one top-level bullet each), close one by appending ' → <resolution>' to its line, or annotate a closed one: replace its resolution, or reopen it. The MCP log_entries tool: close needs --match to name exactly one open entry (or --line and --match the one a list reported), --items closes several in one write, annotate edits one closed entry, and each writes like a section edit.",
       "args": [
         {
           "name": "action",
@@ -920,17 +920,38 @@
           "name": "--match",
           "positional": false,
           "required": false,
-          "help": "close: text that exactly one open entry contains; annotate: one closed entry.",
+          "help": "close: text that exactly one open entry contains, or with --line, text the entry at that line contains; annotate: the same over closed entries. Text copied from a list's JSON, escaped quotes and backslashes included, still matches.",
           "flags": [
             "--match"
           ],
           "takes_value": true
         },
         {
+          "name": "--line",
+          "positional": false,
+          "required": false,
+          "help": "close, annotate: the line a list reported the entry at, given with --match; a note that shifted since the list is refused.",
+          "flags": [
+            "--line"
+          ],
+          "takes_value": true
+        },
+        {
+          "name": "--items",
+          "positional": false,
+          "required": false,
+          "help": "close: several entries in one write instead of --match, each a JSON object {\"line\": 17, \"match\": \"lesson one\", \"resolution\": \"fixed: abc1234\"} (resolution defaults to --resolution); results holds one entry per item, so a refused one leaves the rest closed.",
+          "flags": [
+            "--items"
+          ],
+          "takes_value": true,
+          "metavar": "JSON"
+        },
+        {
           "name": "--resolution",
           "positional": false,
           "required": false,
-          "help": "close: one line saying how the entry was resolved; annotate: the line that replaces its resolution.",
+          "help": "close: one line saying how the entry was resolved (with --items, the default for each); annotate: the line that replaces its resolution.",
           "flags": [
             "--resolution"
           ],
@@ -973,31 +994,33 @@
     },
     {
       "name": "queue",
-      "summary": "Add, list, set, claim or close work items in a project's queue (01 Projects/<project>/Queue.md, or 07 Backlog/Queue.md), and print compact JSON; the MCP queue tool. Hooks call it: name the queue with --cwd, and pass a value that starts with a dash as --flag=value. Exits 0 if ok, 1 on a refused call, 2 on a usage error.",
+      "summary": "Add, list, set, claim, close, merge or move work items in a project's queue (01 Projects/<project>/Queue.md, or 07 Backlog/Queue.md), and print compact JSON; the MCP queue tool. Hooks call it: name the queue with --cwd, and pass a value that starts with a dash as --flag=value. Exits 0 if ok, 1 on a refused call, 2 on a usage error.",
       "args": [
         {
           "name": "action",
           "positional": true,
           "required": true,
-          "help": "list, add, set or close. close needs --resolution: queue close example-3 --resolution 'example-repo@abc1234'.",
+          "help": "list, add, set, close, merge or move. close needs --resolution: queue close example-3 --resolution 'example-repo@abc1234'. merge folds a duplicate into another item: queue merge example-4 --into example-3. move refiles an item in another queue: queue move example-4 --project example-site.",
           "choices": [
             "list",
             "add",
             "set",
-            "close"
+            "close",
+            "merge",
+            "move"
           ]
         },
         {
           "name": "id",
           "positional": true,
           "required": false,
-          "help": "set, close: one item's id, <prefix>-<number>, e.g. example-3; one id per call (--items closes several)."
+          "help": "set, close, move: one item's id (merge: the duplicate that closes), <prefix>-<number>, e.g. example-3; one id per call (--items closes several). list: one id or several, comma-separated, read whole from any queue with every status unless --status is given; missing names the ids no queue holds."
         },
         {
           "name": "--project",
           "positional": false,
           "required": false,
-          "help": "The queue's project folder under 01 Projects, or backlog.",
+          "help": "The queue's project folder under 01 Projects, its queue_prefix (hq for hq-12) or a repo its index.md lists, or backlog. move: the queue that takes the item (or --repo or --cwd).",
           "flags": [
             "--project"
           ],
@@ -1067,7 +1090,7 @@
           "name": "--kind",
           "positional": false,
           "required": false,
-          "help": "add: next, delegated, decision or follow-up. list: only this kind. set: delegated, for a next or follow-up item (the only change).",
+          "help": "add: next, delegated, decision or follow-up. list: only this kind. set: any other kind, keeping its id and links; leaving delegated empties agent and owner and sets open, as release does, and a decision becomes delegated only with claim.",
           "flags": [
             "--kind"
           ],
@@ -1137,7 +1160,7 @@
           "name": "--body",
           "positional": false,
           "required": false,
-          "help": "add, set: the doc_id of the doc holding the item's detail; it must exist ('' removes it on set).",
+          "help": "add, set: the doc_id of the doc holding the item's detail; it must exist ('' removes it on set); never the detail itself: write that with write_doc and pass its doc_id.",
           "flags": [
             "--body"
           ],
@@ -1184,12 +1207,12 @@
           "takes_value": true
         },
         {
-          "name": "--owns",
+          "name": "--priority",
           "positional": false,
           "required": false,
-          "help": "add, set: the paths the item's worker owns (comma-separated or several values; '' clears them on set).",
+          "help": "add, set: one of highest, high, medium, low, lowest ('' removes it on set). list: the items with this priority ('' for none).",
           "flags": [
-            "--owns"
+            "--priority"
           ],
           "takes_value": true
         },
@@ -1207,7 +1230,7 @@
           "name": "--ready",
           "positional": false,
           "required": false,
-          "help": "list: open next and follow-up items whose blockers are all closed or dropped.",
+          "help": "list: open next and follow-up items whose blockers are all closed or dropped, by priority (none between medium and low), then in the order filed.",
           "flags": [
             "--ready"
           ],
@@ -1217,7 +1240,7 @@
           "name": "--contains",
           "positional": false,
           "required": false,
-          "help": "list: items whose id or text contains this (case-insensitive), so 163 finds hq-163.",
+          "help": "list: items whose id or text contains this (case-insensitive), so 163 finds hq-163; an id (hq-1) matches that item and texts naming it, never hq-10. With no --project, --repo, --cwd or --all it reads the queue of the directory it runs in.",
           "flags": [
             "--contains"
           ],
@@ -1227,7 +1250,7 @@
           "name": "--limit",
           "positional": false,
           "required": false,
-          "help": "list: most items to print (default 0: all).",
+          "help": "list: most items to print (default 0: all); count and counts (by kind and status) cover every match.",
           "flags": [
             "--limit"
           ],
@@ -1264,6 +1287,16 @@
           "takes_value": true
         },
         {
+          "name": "--into",
+          "positional": false,
+          "required": false,
+          "help": "merge: the item that stays; it gains the duplicate's text as (from <id>) <text>, both items' blocked-by and repos, the duplicate's links where it has none and the higher priority, and the duplicate closes 'merged into <into>'.",
+          "flags": [
+            "--into"
+          ],
+          "takes_value": true
+        },
+        {
           "name": "--partial",
           "positional": false,
           "required": false,
@@ -1288,7 +1321,7 @@
           "name": "--fields",
           "positional": false,
           "required": false,
-          "help": "list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, owns, transcript, created, resolution); omit for every field.",
+          "help": "list: item fields to print (id, project, kind, status, owner, text, links, blocked_by, body, agent, origin, repos, base, transcript, created, priority, resolution); omit for every field.",
           "flags": [
             "--fields"
           ],
@@ -1342,7 +1375,7 @@
     },
     {
       "name": "brief",
-      "summary": "Doc-side vault state in one payload: recent changes, docs overdue for review, and inbox backlog. The vault leg of the `brief` shell tool.",
+      "summary": "Doc-side vault state in one payload: recent changes and inbox backlog. The vault leg of the `brief` shell tool.",
       "args": [
         {
           "name": "--days",
@@ -1351,16 +1384,6 @@
           "help": "Recent-changes look-back window in days (default 7).",
           "flags": [
             "--days"
-          ],
-          "takes_value": true
-        },
-        {
-          "name": "--review-after",
-          "positional": false,
-          "required": false,
-          "help": "Flag docs whose last_reviewed is older than N days (default 180).",
-          "flags": [
-            "--review-after"
           ],
           "takes_value": true
         },

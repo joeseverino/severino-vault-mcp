@@ -108,12 +108,16 @@ func TestFindAndReadEmitTheMenu(t *testing.T) {
 func TestFieldsNarrowTheCLIThroughTheSameMask(t *testing.T) {
 	root := tk.FakeVault(t)
 	code, out, _ := run(t, root, "", "find", "nginx proxy", "--fields", "doc_id", "tags")
-	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","tags":["nginx","network-operations"]}`) {
+	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","title":"Add Nginx Proxy Host","tags":["nginx","network-operations"]}`) {
 		t.Fatal(out)
 	}
 	code, out, _ = run(t, root, "", "read", "rb-add-nginx-proxy-host", "--fields", "outline")
 	if code != 0 || strings.Contains(out, `"body"`) || !strings.Contains(out, `"outline":[{"section":"goal","heading_path":"Goal","chars":55}]`) {
 		t.Fatal(out)
+	}
+	code, out, _ = run(t, root, "", "find", "nginx proxy", "--fields", "system", "--fields", "tags")
+	if code != 0 || !strings.Contains(out, `"hits":[{"doc_id":"rb-add-nginx-proxy-host","title":"Add Nginx Proxy Host","system":"Nginx Proxy Manager","tags":["nginx","network-operations"]}`) {
+		t.Fatalf("a repeated --fields kept only some names: %s", out)
 	}
 	if code, out, _ = run(t, root, "", "find", "nginx", "--fields", "zzcanary"); code != 1 || strings.Contains(out, "zzcanary") {
 		t.Fatal(code, out)
@@ -128,7 +132,7 @@ func TestReadExitsOneWhenNotOK(t *testing.T) {
 
 func TestArgumentErrorsExitTwo(t *testing.T) {
 	root := tk.Dir(t)
-	for _, args := range [][]string{{"find"}, {"find", "q", "--limit", "x"}, {"export", "fitness"}, {"nope"}, {"find", "q", "--bogus"}} {
+	for _, args := range [][]string{{"find"}, {"find", "q", "--limit", "x"}, {"export", "fitness"}, {"nope"}, {"find", "q", "--bogus"}, {"find", "q", "--limit", "1", "--limit", "2"}} {
 		if code, _, errOut := run(t, root, "", args...); code != 2 || !strings.Contains(errOut, "error:") {
 			t.Errorf("%v: %d %s", args, code, errOut)
 		}
@@ -150,6 +154,22 @@ func TestUpdateFrontmatterEmptySetClears(t *testing.T) {
 	// A cleared list is left out of the block, as an empty one always is.
 	if fm := frontmatter.NewNote(tk.Read(t, filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md"))).FM; fm.Has("tags") {
 		t.Fatal("tags not cleared")
+	}
+}
+
+func TestUpdateFrontmatterNamesTheDocByDocIDAlone(t *testing.T) {
+	root := tk.FakeVault(t)
+	path := filepath.Join(root, "03 Runbooks", "Add Nginx Proxy Host.md")
+	for ref, status := range map[string]string{"rb-add-nginx-proxy-host": "deprecated", "Add Nginx Proxy Host": "draft", "03 Runbooks/Add Nginx Proxy Host.md": "active"} {
+		if code, out, _ := run(t, root, "", "update-frontmatter", "--doc-id", ref, "--status", status); code != 0 {
+			t.Fatalf("%s: %d %s", ref, code, out)
+		}
+		if fm := frontmatter.NewNote(tk.Read(t, path)).FM; fm.Str("status") != status || fm.Str("doc_id") != "rb-add-nginx-proxy-host" {
+			t.Fatalf("%s: status %q doc_id %q", ref, fm.Str("status"), fm.Str("doc_id"))
+		}
+	}
+	if code, out, _ := run(t, root, "", "update-frontmatter", "--status", "draft"); code != 1 || !strings.Contains(out, "doc_id or relative_path") {
+		t.Fatal(code, out)
 	}
 }
 

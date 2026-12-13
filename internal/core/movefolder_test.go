@@ -228,8 +228,8 @@ func TestRenamingAProjectFolderCarriesEveryLinkAndReference(t *testing.T) {
 			t.Errorf("%s: %v %v", rel, ok, problems)
 		}
 	}
-	hit := core.ReadDoc(v, "report-widget-audit", core.ReadArgs{Fields: []string{"obsidian_path"}})
-	if hit.Str("obsidian_path") != newProject+"/Reports/Widget Audit.md" {
+	hit := core.ReadDoc(v, "report-widget-audit", core.ReadArgs{Fields: []string{"relative_path"}})
+	if hit.Str("relative_path") != newProject+"/Reports/Widget Audit.md" {
 		t.Fatal(jsonx.Compact(hit))
 	}
 	if got := findIDs(t, v, "widget audit", core.FindArgs{}); !slices.Contains(got, "report-widget-audit") {

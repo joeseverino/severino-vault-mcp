@@ -19,6 +19,7 @@ import (
 
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/jsonx"
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/pystr"
+	"github.com/joeseverino/severino-vault-mcp/v3/internal/queue"
 )
 
 // Field kinds.
@@ -66,6 +67,9 @@ type Field struct {
 	// DocRef: the value, or each list item, is the doc_id of another doc in
 	// the vault. It takes the profile's doc_id prefixes unless it names its own.
 	DocRef bool
+	// WrittenBy names the tool that keeps the field; set_frontmatter neither
+	// sets nor unsets it, and validate still checks it.
+	WrittenBy string
 	// Example and Help describe the field to a caller.
 	Example, Help string
 }
@@ -98,6 +102,20 @@ func (f Field) DocTypeError(docType string) string {
 	return fmt.Sprintf("%s only applies to doc_type %s, not %q", f.Name, pystr.Quoted(Sorted(f.DocTypes)), docType)
 }
 
+// MissingError is the one wording of a required field left out. An enum's
+// lists its choices (the task lifecycle's for a task), so the caller can fill
+// it without reading the profile.
+func (f Field) MissingError(name string, task bool) string {
+	choices := f.Choices
+	if task && len(f.TaskChoices) > 0 {
+		choices = f.TaskChoices
+	}
+	if len(choices) == 0 {
+		return "missing required field: " + name
+	}
+	return fmt.Sprintf("missing required field: %s, one of %s", name, pystr.Quoted(Sorted(choices)))
+}
+
 // Validate checks one value against the rule.
 func (f Field) Validate(name string, value any) []string { return f.check(name, value, false) }
 
@@ -105,7 +123,7 @@ func (f Field) Validate(name string, value any) []string { return f.check(name, 
 func (f Field) check(name string, value any, task bool) []string {
 	if missing(value) {
 		if f.Required {
-			return []string{"missing required field: " + name}
+			return []string{f.MissingError(name, task)}
 		}
 		return nil
 	}
@@ -248,7 +266,7 @@ func (f Field) Contract() *jsonx.Obj {
 			o.Set(b.key, true)
 		}
 	}
-	for _, s := range [][2]string{{"example", f.Example}, {"help", f.Help}} {
+	for _, s := range [][2]string{{"written_by", f.WrittenBy}, {"example", f.Example}, {"help", f.Help}} {
 		if s[1] != "" {
 			o.Set(s[0], s[1])
 		}
@@ -421,6 +439,13 @@ func (p *Profile) Field(name string) (Field, bool) {
 	return Field{}, false
 }
 
+// MissingError is Field.MissingError for a field by name; a name the profile
+// does not declare has no choices to list.
+func (p *Profile) MissingError(name string, task bool) string {
+	f, _ := p.Field(name)
+	return f.MissingError(name, task)
+}
+
 // Problems checks one value of a declared field, in set_frontmatter's words;
 // nil when it is allowed or the field is not declared. task selects the task
 // lifecycle for status.
@@ -507,7 +532,7 @@ func (p *Profile) Check(fm *jsonx.Obj, rel string) []string {
 	var errs []string
 	for _, name := range p.RequiredFor(docType) {
 		if v, _ := fm.Get(name); missing(v) {
-			errs = append(errs, "missing required field: "+name)
+			errs = append(errs, p.MissingError(name, task))
 		}
 	}
 	for _, f := range p.Settable() {
@@ -570,7 +595,7 @@ func (p *Profile) CheckArchived(fm *jsonx.Obj, archive string) []string {
 	var errs []string
 	for _, name := range ArchiveRequiredFields {
 		if v, _ := fm.Get(name); missing(v) {
-			errs = append(errs, "missing required field: "+name)
+			errs = append(errs, p.MissingError(name, task))
 		}
 	}
 	for _, f := range p.Settable() {
@@ -870,6 +895,9 @@ var Labs = &Profile{
 			Help: "The doc_id of the doc that replaces this one; the older report of a series carries it with status: deprecated."},
 		{Name: ReportKindField, Kind: KindEnum, Choices: ReportKinds, DocTypes: []string{ReportDocType}, Example: "audit",
 			Help: "What run a report records."},
+		{Name: QueueLastIDField, Kind: KindString, Pattern: queue.IDPattern, Shape: "an item id, <prefix>-<n>",
+			DocTypes: []string{QueueDocType}, WrittenBy: "queue", Example: "hq-12",
+			Help: "The largest item id the project's queue has issued, so an id whose line is gone is never issued again."},
 	},
 	DocumentSchemas: map[string]DocumentSchema{
 		// A project's work queue note (the queue tool's Queue.md): its folder
@@ -890,10 +918,12 @@ var Labs = &Profile{
 }
 
 // QueueDocType and QueueDocIDPrefix mark a work queue note in the labs
-// profile.
+// profile. QueueLastIDField is the queue note's record of the largest id it
+// issued, the whole id, so a changed queue_prefix starts its count afresh.
 const (
 	QueueDocType     = "queue"
 	QueueDocIDPrefix = "queue-"
+	QueueLastIDField = "last_id"
 )
 
 // ReportDocType marks a report in the labs profile: a dated record of one
@@ -955,7 +985,7 @@ func strs(v any) ([]string, bool) {
 func fieldFromContract(where string, ro *jsonx.Obj) (Field, error) {
 	field := Field{Kind: ro.Str("kind"), Required: ro.Bool("required"), Pattern: ro.Str("pattern"), Shape: ro.Str("shape"),
 		Scope: ro.Str("scope"), Unique: ro.Bool("unique"), Immutable: ro.Bool("immutable"), Touch: ro.Bool("touch"),
-		DocRef: ro.Bool("doc_ref"), Example: ro.Str("example"), Help: ro.Str("help")}
+		DocRef: ro.Bool("doc_ref"), WrittenBy: ro.Str("written_by"), Example: ro.Str("example"), Help: ro.Str("help")}
 	if field.Kind == "" {
 		field.Kind = KindString
 	}

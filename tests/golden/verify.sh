@@ -58,21 +58,21 @@ check "schema --json-schema" "$GOLDEN/labs.schema.json" "${CLI[@]}" schema --jso
 # the compact form, which --pretty only re-indents.
 check "describe" "$GOLDEN/cli-describe.json" "${CLI[@]}" describe --pretty
 
-# 3. Registered MCP tool names, from the assembled server.
+# 3. Registered MCP tool and prompt names, from the assembled server.
 if [ -n "${SVMC_UPDATE_GOLDEN:-}" ]; then
-  if go test -count=1 -run '^TestToolNamesMatchTheGolden$' ./internal/mcpserver/ >"$DIFF" 2>&1; then
-    echo "wrote: mcp tool names"
+  if go test -count=1 -run '^Test(Tool|Prompt)NamesMatchTheGolden$' ./internal/mcpserver/ >"$DIFF" 2>&1; then
+    echo "wrote: mcp tool and prompt names"
   else
-    echo "FAILED: mcp tool names"
+    echo "FAILED: mcp tool and prompt names"
     cat "$DIFF"
     fail=1
   fi
   exit "$fail"
 fi
-if go test -count=1 -run '^TestToolNamesMatchTheGolden$' ./internal/mcpserver/ >"$DIFF" 2>&1; then
-  echo "ok:    mcp tool names"
+if go test -count=1 -run '^Test(Tool|Prompt)NamesMatchTheGolden$' ./internal/mcpserver/ >"$DIFF" 2>&1; then
+  echo "ok:    mcp tool and prompt names"
 else
-  echo "DRIFT: mcp tool names"
+  echo "DRIFT: mcp tool and prompt names"
   cat "$DIFF"
   fail=1
 fi

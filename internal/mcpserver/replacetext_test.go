@@ -24,7 +24,7 @@ func TestWriteDocReplaceTextEmptyNewTextRemoves(t *testing.T) {
 		}
 		return res.Content[0].(*mcp.TextContent).Text
 	}
-	base := map[string]any{"mode": "replace_text", "doc_id": "rb-backup-ops", "old_text": " to keep things current"}
+	base := map[string]any{"action": "replace_text", "doc_id": "rb-backup-ops", "old_text": " to keep things current"}
 	if out := call(base); !strings.Contains(out, "requires new_text") || !strings.Contains(tk.Read(t, path), "to keep things current") {
 		t.Fatal(out)
 	}

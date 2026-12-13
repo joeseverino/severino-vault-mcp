@@ -12,26 +12,31 @@ when a vault doc exists. Every shared tool takes `vault` (`labs` by default,
 
 ## Routing
 
-| User intent | First tool/resource | Then |
+| User intent | First tool | Then |
 |---|---|---|
-| Broad process question | `vault://labs/quick-index` | Read the target `vault://labs/doc/{doc_id}`. |
+| Broad process question | `read_doc(doc_id="report-playbook-mcp-index")`, the Quick Index | `read_doc` on the target doc_id. |
 | Specific runbook question | `find` | `read_doc` on the top hit with `sections=[<the hit's section>]`; more sections, or `fields=["body"]`, when the section isn't enough. Quote commands exactly. |
-| Known doc ID | `read_doc` or `vault://{vault}/doc/{doc_id}` | Respect the sensitivity policy. |
+| Known doc ID | `read_doc` | Respect the sensitivity policy. |
 | System context | `find(query, system="...")` | Read the selected doc before summarizing. |
 | Docs for a project | `find(query, project="...")` | Read before summarizing. |
 | Queue notes (`doc_type: queue`) | `find(query, doc_type="queue")` | `find` leaves them out otherwise; `queue` is the tool to work them. |
 | Body search | `find(by="text")` | Docs holding any of the words, ranked by relevance; `missing_words` on a partial hit, `ranking` says how. Snippets are for discovery; read the doc before final instructions. |
 | A doc named by its doc_id, title or alias | `find(query=<the name>)` | That doc ranks first in either mode, with `exact_match` and a `read_doc` step. |
 | New doc, or a section edit | `write_doc` | Body plus frontmatter in one validated call; never edit the file directly. |
-| A sentence or bullet in a doc | `write_doc(mode="replace_text", old_text=..., new_text=...)` | `old_text` must occur once; `heading` narrows where it is looked for. |
+| A sentence or bullet in a doc | `write_doc(action="replace_text", old_text=..., new_text=...)` | `old_text` must occur once; `heading` narrows where it is looked for. |
 | Missing or stale metadata | `set_frontmatter` | Report changed fields and the next sync step. |
 | Move or rename a doc | `move_doc(doc_id, to)` | Path links follow; read `links` and `skipped_restricted`. Never move a vault file with the shell. |
 | Move or rename a folder or project; retire one | `move_folder(from, to)` (`to` in `99 Archive/` with `archive=true` to retire) | Path links and `related_projects` follow; read `links`, `skipped_restricted` and `failed`. |
 | Archived docs | `find(query, include_archived=true)` | `find` leaves `99 Archive` out otherwise. |
 | A newer report of a series | `write_doc` for the new one | `set_frontmatter` on the old one: `superseded_by` (the new doc_id) and `status: deprecated`. |
-| Open entries in a log note | `log_entries(doc_id, contains=...)` | `log_entries(action="close", match=..., resolution=...)` closes one; `action="annotate"` rewrites a closed one's resolution, or reopens it with `reopen=true`; never read or edit the log whole. |
+| Open entries in a log note | `log_entries(doc_id, contains=...)` | `log_entries(action="close", line=..., match=..., resolution=...)` closes one, `items=[...]` several; `action="annotate"` rewrites a closed one's resolution, or reopens it with `reopen=true`; never read or edit the log whole (see [Log notes](#log-notes)). |
 | Work to track: next, delegated, a decision, a follow-up | `queue(action="add", cwd=..., kind=..., text=...)` | `queue(action="list", cwd=...)` to see it; `set`, `close` by `id` (or `agent`). Never keep it in scratch files. |
+| A queue item id (`ex-4`) | `queue(action="list", id="ex-4")` | A `find` whose query has an item id's shape and names no doc leads `next_steps` with this call. |
 | Duplicate doc ID response | `doctor` (CLI) | Report every conflicting path; don't pick one. |
+
+`fields` narrows what each `find` hit carries, but a hit always keeps
+`doc_id`, `title` and, on a sensitive doc, `advisory`, so every hit can be
+read.
 
 ## Failures
 
@@ -53,6 +58,16 @@ the corrected call: a filter given as `by` becomes that argument, a refused
 `fields` name becomes the field it most plausibly meant. Take a
 next step before guessing.
 
+Every tool and CLI command names a shared idea by one word, declared in
+`core.Concepts` with the synonyms agents reach for in its place: `action`
+(what a call does), `doc_id` (a doc reference), `relative_path` (a note's
+path from the vault root), `limit`, `contains`, `fields`, `dry_run` and
+`include_restricted`. No argument or result key is one of those synonyms
+(`archtest.TestOneNamePerConcept`), and an unknown argument or `fields`
+name that is one is answered with the concept's name: `write_doc(mode=...)`
+and `write_doc(operation=...)` come back as `write_doc(action=...)`,
+`log_entries(doc=...)` as `log_entries(doc_id=...)`.
+
 A vault this process cannot read (its path is missing, not a directory, or
 denied, or an indexed folder under it is denied) fails every tool that loads
 the index, and `doctor`, `validate` and the CLI commands over the labs vault,
@@ -60,7 +75,12 @@ with `{"ok": false, "error": "vault 'x' is unreadable ...: <OS error naming
 the path>"}`. Its `next_steps` say what to check (the configured vault path
 exists, this process may read it) instead of calling a tool. Never read it as
 "no such doc": an empty vault that can be read stays `ok`, a configured
-indexed folder that does not exist is absent.
+indexed folder that does not exist is absent. On macOS, "operation not
+permitted" is the privacy block, and its `next_steps` is one step: grant the
+app the server runs under (named by its bundle id from
+`__CFBundleIdentifier` when the environment carries it) access to the denied
+folder in System Settings > Privacy & Security, then reopen that app and
+retry.
 
 ## Sensitivity
 
@@ -81,7 +101,7 @@ The same retrieval as console subcommands, emitting the same `{ok, ...}` JSON:
 | The command surface | `severino-vault-mcp describe` |
 | Ranked section menu | `severino-vault-mcp find <query>` |
 | Some sections or a whole body | `severino-vault-mcp read <doc_id> [--sections <slug> ...] [--fields outline]` |
-| Open log entries, or close one | `severino-vault-mcp log-entries list <doc_id> [--contains <text>]`, `log-entries close <doc_id> --match <text> --resolution <text>` |
+| Open log entries, or close them | `severino-vault-mcp log-entries list <doc_id> [--contains <text>]`, `log-entries close <doc_id> [--line <n>] --match <text> --resolution <text>`, `log-entries close <doc_id> --items '<json object>' ...` |
 | A project's work queue | `severino-vault-mcp queue <list\|add\|set\|close> [id] --cwd <dir> ...` (see [Work queue](#work-queue)) |
 | Move or rename a doc | `severino-vault-mcp move-doc <to> --doc-id <id> [--with-folder]` |
 | The frontmatter rules as JSON Schema | `severino-vault-mcp schema --json-schema [--vault labs\|edu]` (see [Frontmatter as JSON Schema](#frontmatter-as-json-schema)) |
@@ -115,7 +135,11 @@ repos: [example-tracker, example-tracker-ext]   # repository directory names
 ```
 
 A call names its queue by `project` (the folder name, or `backlog`), `repo`,
-or `cwd`. A `cwd` is tried folder by folder from itself up; a folder whose
+or `cwd`. `project` is tried as the folder name, then as its slug, then as a
+project's `queue_prefix`, then as a repo a project lists, ignoring case past
+the first; a value two projects answer at one step is refused naming both,
+and one nothing answers is refused with, as its first next step, the same
+call naming the project whose name, prefix or repo is closest. A `cwd` is tried folder by folder from itself up; a folder whose
 `.git` file points into `<repo>/.git/worktrees/` also tries `<repo>`. A repo
 two projects list is refused naming both. A write from a `repo` or `cwd` no
 project lists is refused, and its `next_steps` name
@@ -125,14 +149,64 @@ the backlog, with `fallback` its path and `warning` the sentence to show.
 
 Ids are `<prefix>-<n>`, issued under the note's lock as one more than the
 largest `n` written as an id field (`[id:: …]`, `(id:: …)` or `🆔 …`) in any
-queue note, read from the text, so no id is issued twice. `set` and `close`
+queue note, read from the text, or recorded in any queue note's `last_id`,
+so no id is issued twice. `last_id` is the whole largest id the note's own
+prefix has reached (`last_id: ex-12`), raised in the same locked write as
+any change whose body passes it, so an id whose line a person deletes is
+still never issued again. A `last_id` under another prefix (one the project
+used before its `queue_prefix` changed) counts only for the queue that uses
+that prefix now, and the note's next write replaces it with its own. A note
+without `last_id` reads as before and gains it on its next write. Only the
+queue tool writes it: `set_frontmatter` neither sets nor unsets it. `set` and `close`
 name an item by `id`, or by `agent` when that agent holds one open item;
-an agent holding several is refused with their ids. One id per call: an id
+an agent holding several is refused with their ids. They take one id per call: an id
 that is not `<prefix>-<n>` (several joined by spaces, say) is refused with the
 form, and an id whose prefix no queue uses is refused with the prefixes in
 use, naming the project's own when the id starts with the project's name. A
 link key (`branch`, `pr`, `commit`, `slug`) given at the top level of the MCP
 call is refused with the call that puts it inside `links`.
+
+### Listing
+
+`list` reads the queue its call names, every queue with `all=true`, or the
+items `id` names: one id or several, comma-separated (`id="ex-1,ex-4"`).
+A list by `contains` that names no queue (no `project`, `repo`, `cwd`,
+`all`, `agent`, `origin` or `links`) reads the queue of the caller's own
+directory: the session's project root (`CLAUDE_PROJECT_DIR`, as the
+prompts find it) on the MCP tool, the working directory on the CLI. With
+neither it is refused, as any list naming no queue is.
+A list by `id` needs no `project`, `repo` or `cwd`; it finds each item in
+whichever queue holds it (also under a prefix its project used before its
+`queue_prefix` changed), includes every status unless `status` is given,
+returns each text whole, and keeps the order the ids were given. An id no
+queue holds goes in `missing`, a list of ids, and the call stays ok; the
+other filters (`status`, `kind`, `owner`, `contains`, ...) still apply.
+
+A list whose items carry `blocked_by` (a list of ids) carries
+`blocked_by_status` beside it: one `{id, status}` per blocker, in the same
+order, its status wherever it is filed, or `missing` when no queue the tool
+reads holds it, so a closed blocker reads apart from an open
+one in the same call. It comes with `blocked_by` (the CLI's items, or
+`fields` naming `blocked_by`) and never in the MCP tool's lean default.
+
+`ready=true` keeps the open `next` and `follow-up` items whose blockers are
+all closed or dropped, and orders them by priority, `highest` first, an item
+with none between `medium` and `low` as Tasks sorts it, then in the order
+they are filed (queue by queue with `all=true`), so the first is what comes
+next. A list by `id` keeps the order given. `priority` filters a list to one
+level, and `priority=""` to the items without one.
+
+Every list result carries `count`, the number of items that matched, and
+after it `counts`, those items tallied by kind and by status, both before
+`limit` cuts `items`:
+
+```json
+{"ok": true, "count": 14, "counts": {"kind": {"next": 9, "delegated": 2, "decision": 3}, "status": {"open": 12, "returned": 2}}, "items": [...]}
+```
+
+Each map holds only the values that occur, in the order of the kinds
+(`next, delegated, decision, follow-up`) and statuses
+(`open, returned, closed, dropped`).
 
 ### Line grammar
 
@@ -145,7 +219,7 @@ format) and Dataview read the note as it is. `internal/queue` holds the
 grammar and its tests; `Parse(Format(item)) == item`.
 
 ```
-- [<mark>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: <agent>]  [origin:: <repo>]  [repos:: <repo>,<repo>]  [pr:: ...]  [branch:: ...]  [commit:: ...]  [slug:: ...]  [base:: <branch>]  [owns:: <path>,<path>]  [transcript:: <absolute path>]  [resolution:: ...]  [id:: <id>]  [dependsOn:: <id>,<id>]  [created:: <YYYY-MM-DD>]
+- [<mark>] <text> ([[<body note>|notes]]) #queue/<kind> #owner/<owner>  [agent:: <agent>]  [origin:: <repo>]  [repos:: <repo>,<repo>]  [pr:: ...]  [branch:: ...]  [commit:: ...]  [slug:: ...]  [base:: <branch>]  [transcript:: <absolute path>]  [resolution:: ...]  [id:: <id>]  [dependsOn:: <id>,<id>]  [created:: <YYYY-MM-DD>]  [priority:: <level>]
 ```
 
 | Status | Mark | Tasks type |
@@ -160,35 +234,68 @@ grammar and its tests; `Parse(Format(item)) == item`.
 - `<body note>` is the doc holding the item's detail, by its file name
   without `.md` (its vault path where another doc shares the name); the
   tool's `body` is that doc's doc_id. A doc with no such name is written as
-  `[body:: <doc_id>]`.
+  `[body:: <doc_id>]`. A `body` that cannot be a doc_id (more than one word)
+  is the detail itself: the call is refused, writing nothing, and its next
+  step is the `write_doc` create that holds the detail followed by the same
+  call with `body` the new doc's id.
 - `<text>` is one line, written with a backslash before anything a parser
   would read as a field, a date, a `#queue` or `#owner` tag, or a trailing
   body link.
 - Fields appear only when set, in this order, two spaces apart. `agent`,
   `origin`, `base` and the links are one word without spaces, brackets,
   parentheses or a backslash; `repos` is a comma list of such words without
-  `@`; `owns` and `transcript` are paths without a comma, brackets, a
-  backslash or a line break, `transcript` absolute. `resolution` is one line
+  `@`; `transcript` is an absolute path without a comma, brackets, a
+  backslash or a line break. `resolution` is one line
   (only `]` and `\` take a backslash); a done item carries one once `close`
   records it, and an open item only as the `repo@sha` landings of its
   `repos`.
-- `id`, `dependsOn` (the tool's `blocked_by`) and `created` are Tasks' own
-  fields, last because Tasks reads fields from the end of the line. `add`
-  writes `created` as the day it was filed; a typed `➕ YYYY-MM-DD` reads as
-  it. A dependency stops blocking once it is closed or dropped, for Tasks'
-  `is blocked` and for `ready` alike.
+- `id`, `dependsOn` (the tool's `blocked_by`), `created` and `priority` are
+  Tasks' own fields, last because Tasks reads fields from the end of the
+  line. `add` writes `created` as the day it was filed; a typed
+  `➕ YYYY-MM-DD` reads as it. A dependency stops blocking once it is closed
+  or dropped, for Tasks' `is blocked` and for `ready` alike.
+- `<level>` is one of Tasks' priorities: `highest`, `high`, `medium`, `low`
+  or `lowest`. Tasks' emoji signifiers (`🔺`, `⏫`, `🔼`, `🔽`, `⏬`) read as
+  the field and are written back as `[priority:: <level>]`.
 - A field the queue does not own (Tasks' `[completion:: …]` or `✅ …` on a
   box ticked in Obsidian, say) is kept as written. A ticked item is closed
   without a resolution until `close` records one and files it under
-  `## Closed`. A closed or dropped item is not reopened: `set` with a status
+  `## Closed`. A retired field the queue no longer models (`[owns:: …]`)
+  is read and dropped: the line still parses, and the item's next write
+  leaves the field out. A closed or dropped item is not reopened: `set` with a status
   or a claim refuses it and names `add` for the work as a new item. `set` with
   `resolution` alone corrects a closed or dropped item's resolution in place;
   with a status, claim, release, agent or kind it is refused, and on an open
-  item `close` is the way to record one.
+  item `close` is the way to record one. A `close` of a done item with the
+  status it already has changes nothing and answers `no_op: true` with the
+  item, its stored resolution standing whatever resolution the call gave;
+  inside `items` that item's result is `{ok, id, project, status,
+  resolution, no_op}`. Another status, or a `partial` landing the item
+  does not record, is refused.
+- A resolution that hands the item's work to another item still open is
+  refused on `close` (one item or inside `items`) and on `set`'s
+  correction, since only `merge` copies the work into the item that takes
+  it over. It hands work over when a phrase (`folded into`, `covered by`,
+  `absorbed into`, `rolled into`, `subsumed by`, `superseded by`, `duplicate of`,
+  `same question as`, `same as`, ignoring case) is followed in the same
+  clause, up to the next `;`, `:`, `,` or `(`, by the id of an open or
+  returned item in any queue the tool reads. A resolution that only
+  mentions an id (`follow-up ex-9 filed`) closes as given. The refusal's
+  next step is `queue(action="merge", id=<item>, into=<that item>)`; for a
+  done item, whose work merge no longer takes, it is the `set` that adds
+  `(from <item>) <text>` to that item's text, then the correction to
+  `merged into <that item>`.
+- A close that leaves the item done carries `warning` naming every other
+  item, in any queue the tool reads, whose resolution names it as a whole
+  id, each as `<id> (<resolution>): <text>`, so the closer checks its work
+  carried each. A resolution reading exactly `merged into <id>` or
+  `moved to <id>` is left out, since that refile copied the text. A
+  `warning` that the item was held by another agent comes first, joined by
+  `; `.
 
 ```
 - [/] Build the store ([[Store Design|notes]]) #queue/delegated #owner/worker  [agent:: a1b2]  [branch:: pass/store]  [commit:: abc1234,def5678]  [id:: ex-4]
-- [ ] Read map[string] keys \(see \[note:: x]) after \#queue/next lands #queue/next  [id:: ex-5]  [dependsOn:: ex-4]
+- [ ] Read map[string] keys \(see \[note:: x]) after \#queue/next lands #queue/next  [id:: ex-5]  [dependsOn:: ex-4]  [created:: 2026-10-22]  [priority:: high]
 - [x] Ship on Friday? #queue/decision #owner/main  [resolution:: yes]  [id:: ex-2]
 ```
 
@@ -216,20 +323,61 @@ reads such a note and counts the lines it skipped in `unparsed_lines`.
 - Several workers for one piece of work: one item each in its own repo's
   queue, and a parent in the sending queue whose `blocked_by` names them.
 
+### Merging and moving
+
+`merge` folds a duplicate into the item that stays, by `id` (the duplicate)
+and `into`, wherever each is filed. `into` keeps its owner, agent, kind,
+body and every other field, and gains:
+
+- the duplicate's text appended as `(from <id>) <text>`;
+- the union of both items' `blocked_by` (less the two items themselves)
+  and `repos`;
+- each of the duplicate's links whose key it has none of;
+- the higher of the two priorities, ranked as `ready` ranks them.
+
+The duplicate closes with resolution `merged into <into>`.
+
+`move` refiles the item `id` names in the queue `project`, `repo` or `cwd`
+names, with every field, under that queue's next id, issued as `add` issues
+one (a move into a project without a queue note creates it, with
+`created_queue`). The old item closes with resolution `moved to <new id>`.
+
+Both rewrite every `dependsOn` that names the old id, in every queue the
+tool reads, to the item that now carries the work, so closing the old item
+unblocks nothing early; `dependents` lists the items rewritten, and
+`skipped_restricted` the queues it could not read. The result carries the
+item as written under `item`, and the old item as it closed under `merged`
+or `moved` (`{id, project, status, resolution}`).
+
+A refused call changes nothing: an id no queue holds, a done item, an item
+merged into itself, a move into the queue that holds it, a field change
+given with either (that is `set`'s, in a call of its own), or a note one of
+the edits would refuse. Across notes the edits run one note at a time,
+each under that note's lock: first the note that gains the work, then each
+other note holding a dependent, then the old item's note, which closes it.
+A failure part way leaves the work in both places, never in neither; its
+envelope names `failed_step` and lists `written`, and its first next step
+is the same call, which finishes the rest: a merge does not append the
+same text twice, and a move finds the copy it already filed. The same call
+after a whole merge or move answers with `no_op`.
+
 ### CLI for hooks
 
-`severino-vault-mcp queue <list|add|set|close> [id] [flags]` runs the MCP
+`severino-vault-mcp queue <list|add|set|close|merge|move> [id] [flags]` runs the MCP
 tool's function against the labs vault and prints one line of compact JSON
 (`--pretty` indents it). It exits 0 when `ok` is true, 1 on a refused call
 (see [Failures](#failures)), 2 on a usage error (stderr). Pass a value that
 starts with a dash as `--flag=value`. Items carry `id, project, kind,
-status, owner, text, links`, plus `blocked_by, body, agent, origin, repos,
-base, owns, transcript, created, resolution` when set, with `text` whole;
-`--fields` narrows them. The MCP tool's default `list` carries `id, kind,
-status, owner, text` instead, a text over 100 characters cut to its first
-`; ` clause or its words up to 100 and ending in `…`; `fields` naming
-`text` gives it whole. `--contains` matches a piece of an item's id or
-text, ignoring case (`163` finds `hq-163`). `describe` lists every flag.
+status, owner, text, links`, plus `blocked_by, blocked_by_status, body, agent, origin, repos,
+base, transcript, created, priority, resolution` when set, with
+`text` whole; `--fields` narrows them. The MCP tool's default `list` carries
+`id, kind, status, owner, text` and `priority` when set instead, a text over 300 characters cut to its first
+`; ` clause (when it runs 100 to 300) or its words up to 300 and ending in `…`; `fields` naming
+`text`, or a list by `id`, gives it whole. The positional `id` on `list`
+takes the comma list [Listing](#listing) describes. `--contains` matches a piece of an item's id or
+text, ignoring case (`163` finds `hq-163`); a value with the id shape
+(`hq-1`) matches only the item with that id and the items whose text names
+it as a whole token, so `hq-1` never finds `hq-10`. One item is read by `id`. `describe` lists every flag.
 
 - A hook that records an agent type as the owner passes the part after its
   last `:` (`worker` for `plugin:worker`).
@@ -245,9 +393,25 @@ text, ignoring case (`163` finds `hq-163`). `describe` lists every flag.
 - A brief without one files its worker with `queue add --agent <agent id>
   --text <goal>`; when that agent already holds an open item with that text
   in that queue, the call returns it with `no_op: true`.
+- An `add` whose text is the same work as an open or returned item of its
+  kind in that queue returns that item with `no_op: true` and writes
+  nothing. The same work is the texts' words, lowercased (`[A-Za-z0-9]+`
+  runs), differing in at most one in five of the words either uses and in
+  no word holding a digit; case, punctuation and order count for nothing.
+  An `add` with `agent` is answered only by an item that agent holds, so a
+  worker's item always carries its agent. The fields the repeat gave are
+  not written; `set` on the returned id changes them.
 - `queue set <id> --release` empties agent and owner, turns `delegated`
   into `next` and sets `open`; with `--agent`, only if that agent holds the
   item. It takes no `--claim`, `--owner`, `--status` or `--kind`.
+- `queue set <id> --kind <kind>` changes an open or returned item's kind in
+  place: its id, text, links and every `dependsOn` naming it stay. Among
+  `next`, `follow-up` and `decision` its owner, agent and status stay too;
+  a `delegated` item leaving that kind is handed back as `--release` does
+  (agent and owner emptied, status `open`), with any `--owner` or
+  `--agent` given in the same call written after. A `decision` becomes
+  `delegated` only with `--claim`, and a closed or dropped item's kind
+  does not change.
 - A `set` or `close` that changes an item another agent holds goes
   through, with `warning`: `<id> was held by agent <agent>`.
 - `queue close --items <id>=<resolution> <id> ...` (the MCP tool's `items`,
@@ -258,6 +422,9 @@ text, ignoring case (`163` finds `hq-163`). `describe` lists every flag.
   or `warning` as for one close), or a failure envelope with its `id`. The
   call's `ok` is true only when every item closed; otherwise it is a failure
   naming the refused ids, and the items that could close are closed.
+- `queue merge <id> --into <id>` and `queue move <id> --project <project>`
+  (or `--repo`, `--cwd`) are the actions [Merging and moving](#merging-and-moving)
+  describes.
 
 ## Frontmatter fields
 
@@ -280,6 +447,15 @@ and the result passes the same introduced-problems check as any update.
 empty is not written: every writer leaves the key
 out, which every reader takes as no value.
 
+`set_frontmatter` (and `update-frontmatter`) names its doc by
+`relative_path` when given: a registered doc as every tool names one, where
+a `doc_id` beside it is a field change (refused when it differs), or the
+vault path of a file without frontmatter, which `doc_id` registers. Without
+`relative_path`, `doc_id` is the reference (a doc_id, title or vault path)
+and must name a registered doc; it is not written as a change. One that
+names no doc is refused, with a `find` step and the call that registers a
+file under that id; a call with neither is refused.
+
 A doc_type may name its own required set in its document schema
 (`schema --contract` carries them under `doc_type_required_fields`); it
 replaces the profile's `required_fields` for that type, and a create
@@ -290,7 +466,12 @@ writes no default for a field the set leaves out. The labs profile's
 
 A field may name the doc_types that carry it (`doc_types` in its contract):
 the labs `kind` (`audit`, `review`, `research`, `pass`, `session_log`,
-`evaluation`) is a report's alone.
+`evaluation`) is a report's alone, and `last_id` a queue note's.
+
+A field may name the tool that keeps it (`written_by` in its contract):
+`set_frontmatter` and `write_doc` take no argument for it and refuse to set
+or unset it, and `validate` still checks it. The labs `last_id` is the
+queue tool's ([Projects, repos and ids](#projects-repos-and-ids)).
 
 A doc_type may name the folder its docs live in (`doc_type_folders` in
 `schema --contract`): a live doc of the type sits under a folder of that
@@ -355,15 +536,33 @@ at a line near 2,000 characters), the `outline`, and `next_steps` naming a
 sections read and `fields=["body"]`, which returns the whole body at any size.
 The CLI's `read` prints the whole body.
 
-The `outline` (also `fields=["outline"]`) lists each section in order:
-`section` (its slug), `heading_path`, and `chars`, the size of what reading
-that entry returns. The outline of a bounded (`truncated`) answer is
-condensed: a run of consecutive parts of one heading is one entry with
-`parts`, `first_part`, `last_part`, `first_position`, `last_position` and the
-run's total `chars`; each part still reads by its slug or position. Lead and
-outline together stay within `core.BoundedAnswerChars` (8,000 characters of
-compact JSON); sections past it are left out and `next_steps` names
-`fields=["outline"]`, the full outline.
+An append-only doc reads differently with no `sections` and no `fields`:
+one whose last H2 and each H2 right before it carry one heading text stamped
+with an ISO 8601 date-time to the minute or finer, the stamps in time order,
+after at least one H2 that is no entry (a brief). It answers with its newest
+entry: `truncated: true`, the `lead`, `sections` holding that entry's whole
+block (every "(part N)" piece, under a slug that reads the same block), the
+condensed `outline`, and `next_steps` naming the H2 before it and
+`fields=["body"]`. It does so only when the entry is within 20,000 characters
+and the answer is shorter than the whole read; otherwise the read is as
+above. Fields that name `body`, and the CLI's `read`, return the whole body.
+
+The `outline` lists each section in order: `section` (its slug),
+`heading_path`, and `chars`, the size of what reading that entry returns. It
+has one shape in every answer that carries it (`fields=["outline"]`, a
+bounded answer, and a section miss's `available_sections`): a run of
+consecutive parts of one heading is one entry, its `section` the first
+part's slug, with `parts`, `first_part`, `last_part`, `first_position`,
+`last_position` and the run's total `chars`. Each part still reads by its
+slug, and a position still counts parts, so the entry after a run of 500
+parts is at the position after `last_position`. In a bounded answer, lead
+and outline together stay within `core.BoundedAnswerChars` (8,000 characters
+of compact JSON); entries past it are left out and `next_steps` names
+`fields=["outline"]`, the whole outline.
+
+A bounded answer for a log note, one whose top-level bullets mostly open
+with an ISO 8601 date, leads its `next_steps` with the `log_entries` list
+call and the note's open-entry count.
 
 `sections` takes, for each entry, one of:
 
@@ -379,10 +578,69 @@ section returns `section_error` and `available_sections` (the outline); one
 that matches several returns `section_error` and `candidates`, the names that
 each read one of them. Neither releases text.
 
+## Log notes
+
+`log_entries` works a log note's entries: each top-level bullet of its body
+is one, numbered by its line in the file and closed once its text carries
+` → <resolution>`. The last ` → ` on the line separates the entry from its
+resolution, so an entry's own text may quote the mark; `close` and
+`annotate` write a resolution's own ` → ` as ` -> `, so it reads back as
+given. `list` returns `{line, text}` per entry (`fields` adds
+`closed` and `resolution`), open ones unless `open_only=false`.
+
+`close` (on an open entry) and `annotate` (on a closed one, replacing its
+resolution, or with `reopen=true` removing it) name their entry by `match`,
+text the entry contains, ignoring case, as written or as it reads inside a
+JSON string (so text copied from a list's JSON, escaped quotes included,
+matches). `match` alone must be in exactly one entry of the state the action
+works; several are refused with `candidates` (`{line, text}`, at most 10).
+`line` is honored only together with `match`, and only while the entry on
+that line still contains `match` and is in the state the action works;
+otherwise nothing is written, and when the text moved and one
+entry of that state does contain it, the refusal names its line and its
+first step is the same call with that `line`. A `line` without `match` is
+refused.
+
+`close` with `items`, a list of `{match, line?, resolution?}` (each
+resolution defaulting to the call's), closes several entries in one write
+and takes no `match`, `line` or `reopen` of its own. The answer carries
+`count` and `results`, one object per item in the order given: `{ok, line,
+text}` for an entry it closed, or a failure envelope (`error` prefixed
+`items[<i>]:`, `next_steps`, `candidates` when ambiguous) with the item's
+`match`, and its `line` when given. An item naming an entry an earlier item closes is
+refused. The call's `ok` is false when any item was refused, the others
+closed; when none closed, nothing is written.
+
+## Prompts
+
+Two prompts are commands a person runs; Claude Code lists a server's prompt
+as `/<server>:<prompt>` and runs `/mcp__<server>__<prompt>` too, so with the
+server registered as `severino-vault-mcp` they are
+`/severino-vault-mcp:queue` and `/severino-vault-mcp:lessons`. Each answers
+one `user` message read from the labs vault through the tool that owns the
+list, so the model loads and calls no tool for it:
+
+| Prompt | Lists | Argument |
+|---|---|---|
+| `queue` | `queue(action="list", cwd=<project dir>)`: the open and returned items, each text cut as that list cuts it | `project`: another queue, as `queue` takes `project` |
+| `lessons` | `log_entries(doc_id="Agent Lessons", contains=<repo>)`: the open entries naming the repository, each text cut the same way, with its line | `repo`: another repository's name |
+
+The project directory is `CLAUDE_PROJECT_DIR`, which Claude Code sets in the
+server's environment to the session's project root, and `<repo>` is the
+repository that directory belongs to (a worktree's main checkout), as `cwd`
+resolves it. MCP roots would name it too, but SEP-2577 deprecates roots as of
+the 2026-07-28 protocol. Without the variable or an argument, the message
+names the argument to give. A restricted lessons note is refused as
+`log_entries` refuses it.
+
+Claude Code adds the message to the conversation as a hidden user turn that
+the model answers, so the message ends by asking for the list exactly as it
+is, with no tools and nothing else.
+
 ## Section edits
 
-`write_doc` modes `replace_section`, `append_section` and `delete_section` (CLI
-`write-doc --mode`) edit one section of a registered doc, and a section is what
+`write_doc` actions `replace_section`, `append_section` and `delete_section` (CLI
+`write-doc --action`) edit one section of a registered doc, and a section is what
 `read_doc` returns for it: `heading` takes a section slug, a `heading_path`
 as `find` and the outline give it (`Parent > Child`), or a heading's text,
 resolved as `read_doc` resolves those forms. An outline position or a slug
@@ -415,13 +673,13 @@ the body without it).
 
 ## Text edits
 
-`write_doc` mode `replace_text` (CLI `write-doc --mode replace_text
+`write_doc` action `replace_text` (CLI `write-doc --action replace_text
 --old-text ... --new-text ...`, no stdin) changes one passage of a
 registered doc's body: a sentence, a bullet, a line.
 
 - `old_text` is matched byte for byte, whitespace and line breaks included,
   and must occur exactly once; overlapping matches count separately. With
-  `heading` (resolved as the section modes resolve it, `""` for the text
+  `heading` (resolved as the section actions resolve it, `""` for the text
   before the first heading) only that block, heading line included, is
   searched.
 - `new_text` replaces it; `""` removes it. Include the trailing line break
@@ -429,11 +687,11 @@ registered doc's body: a sentence, a bullet, a line.
   refused.
 - Refused with `count` and `next_steps`: no match (the error says whether
   the text occurs elsewhere in the body, or only in the frontmatter, which
-  this mode never searches or edits; `set_frontmatter` changes that), and
+  this action never searches or edits; `set_frontmatter` changes that), and
   several matches (`sections` lists the heading paths they fall under when
   those differ, with a step per heading).
 - Same lock, `last_reviewed` rule and result shape as `replace_section`,
-  with `mode: "replace_text"` and `heading` when given.
+  with `action: "replace_text"` and `heading` when given.
 
 ## Moving a doc
 
@@ -496,7 +754,7 @@ reserves nothing; the actual move validates again.
 When a move succeeds but follow-on writes fail, `ok` stays true: the file or
 folder has moved. `failed` names each failed write and `repairs` holds ordinary
 MCP tool calls, each `{"tool": "...", "arguments": {...}}`. Run them in order:
-`set_frontmatter` repairs precede `write_doc(mode="replace_text")` link repairs.
+`set_frontmatter` repairs precede `write_doc(action="replace_text")` link repairs.
 A link repair carries the exact old passage and replacement; it refuses a
 changed, ambiguous or already-applied passage. The normal schema, lock and
 restricted-unlock rules still apply; body repairs update `last_reviewed`.

@@ -166,6 +166,21 @@
         }
       ]
     },
+    "last_id": {
+      "description": "The largest item id the project's queue has issued, so an id whose line is gone is never issued again. Only on doc_type queue. Written by the queue tool, never by hand.",
+      "examples": [
+        "hq-12"
+      ],
+      "anyOf": [
+        {
+          "$ref": "#/$defs/absent"
+        },
+        {
+          "type": "string",
+          "pattern": "^(?:([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9]+))$"
+        }
+      ]
+    },
     "doc_id": {
       "description": "Stable id; required to create, and fixed once set. Unique across docs.",
       "anyOf": [
@@ -497,6 +512,27 @@
       "then": {
         "properties": {
           "kind": {
+            "$ref": "#/$defs/absent"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "doc_type": {
+              "const": "queue"
+            }
+          },
+          "required": [
+            "doc_type"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "last_id": {
             "$ref": "#/$defs/absent"
           }
         }

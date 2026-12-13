@@ -89,7 +89,7 @@ func MoveFolder(v *Vault, a FolderArgs) *jsonx.Obj {
 	case err != nil:
 		return failNext("move failed: "+err.Error(), Call("move_folder", again...)+" again once the error is fixed")
 	}
-	v.Loader.Index(true)
+	v.Loader.Invalidate()
 	out := jsonx.New("ok", true, "from", from, "to", to, "files", countUnder(files, from), "docs", len(docs))
 	links, skipped, failed, repairs := rewriteVault(v, root, l, a.IncludeRestricted)
 	out.Set("links", links)
@@ -102,7 +102,7 @@ func MoveFolder(v *Vault, a FolderArgs) *jsonx.Obj {
 		failed = append(failed, more.failed...)
 		repairs = append(more.calls, repairs...)
 	}
-	v.Loader.Index(true)
+	v.Loader.Invalidate()
 	if len(failed) > 0 {
 		out.Set("failed", failed)
 		out.Set("repairs", repairs)

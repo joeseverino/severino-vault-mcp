@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,15 +24,43 @@ import (
 
 // argFailure is a refused call's result. It stays a tool error, so a client
 // doesn't hold it to the tool's output schema, and carries the failure as
-// structured content too.
-func argFailure(tool *mcp.Tool, raw json.RawMessage, err error) *mcp.CallToolResult {
+// structured content too. refusal, when set, is the tool's own refusal of a
+// call with its unknown arguments renamed or left out: an unknown argument's
+// refusal names that one's problems and fixes too, so one retry fixes both.
+func argFailure(tool *mcp.Tool, raw json.RawMessage, err error, refusal func(*jsonx.Obj) *jsonx.Obj) *mcp.CallToolResult {
 	o := jsonx.Fail(err.Error())
-	if ae, ok := errors.AsType[argError](err); ok {
-		if steps := argSteps(tool, raw, ae); len(steps) > 0 {
-			o.Set("next_steps", steps)
+	ae, ok := errors.AsType[argError](err)
+	if !ok {
+		return result(o)
+	}
+	if len(ae.unknown) > 0 && refusal != nil {
+		fixed := givenArgs(raw)
+		notes := fixUnknown(tool, fixed, ae)
+		if r := refusal(fixed); r != nil && r.Failed() {
+			steps, _ := r.Get("next_steps")
+			list, _ := steps.([]string)
+			list = slices.Clone(list)
+			if len(list) > 0 {
+				list[0] += "; " + notes
+			}
+			return result(jsonx.Fail(err.Error()+"; "+r.Str("error")).Set("next_steps", list))
 		}
 	}
+	if steps := argSteps(tool, raw, ae); len(steps) > 0 {
+		o.Set("next_steps", steps)
+	}
 	return result(o)
+}
+
+// givenArgs is a copy of the arguments a call gives, empty when they are no
+// JSON object.
+func givenArgs(raw json.RawMessage) *jsonx.Obj {
+	if v, err := jsonx.Decode(raw); err == nil {
+		if o, ok := v.(*jsonx.Obj); ok {
+			return o.Clone()
+		}
+	}
+	return jsonx.New()
 }
 
 // prop is the part of an argument's schema a step needs.
@@ -76,12 +105,7 @@ func readSchema(schema any) inputSchema {
 func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 	in := readSchema(tool.InputSchema)
 	props, required := in.Properties, in.Required
-	given := jsonx.New()
-	if v, err := jsonx.Decode(raw); err == nil {
-		if o, ok := v.(*jsonx.Obj); ok {
-			given = o.Clone()
-		}
-	}
+	given := givenArgs(raw)
 	render := func(o *jsonx.Obj) string {
 		kv := make([]any, 0, 2*o.Len())
 		for _, k := range o.Keys() {
@@ -92,36 +116,8 @@ func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 	}
 	switch {
 	case len(e.unknown) > 0:
-		valid := make([]string, 0, len(props))
-		for k := range props {
-			valid = append(valid, k)
-		}
-		slices.Sort(valid)
-		var renamed, dropped []string
-		for _, u := range e.unknown {
-			v := given.Pop(u)
-			if tool.Name == "queue" && linkArgStep(given, u, v) {
-				renamed = append(renamed, strconv.Quote(u)+" goes inside links")
-				continue
-			}
-			if to := closestArg(u, valid); to != "" && !given.Has(to) {
-				if s, isStr := v.(string); isStr && props[to].takes("array") && !props[to].takes("string") {
-					v = []any{s}
-				}
-				given.Set(to, v)
-				renamed = append(renamed, strconv.Quote(u)+" is "+strconv.Quote(to))
-				continue
-			}
-			dropped = append(dropped, u)
-		}
-		var notes []string
-		if len(renamed) > 0 {
-			notes = append(notes, strings.Join(renamed, ", "))
-		}
-		if len(dropped) > 0 {
-			notes = append(notes, fmt.Sprintf("without %s", pystr.Quoted(dropped)))
-		}
-		return []string{render(given) + ": " + strings.Join(notes, "; ")}
+		notes := fixUnknown(tool, given, e)
+		return []string{render(given) + ": " + notes}
 	case e.arg == "":
 		return []string{tool.Name + "(...) with the arguments as one JSON object"}
 	case e.arg == "items":
@@ -158,6 +154,45 @@ func argSteps(tool *mcp.Tool, raw json.RawMessage, e argError) []string {
 	return []string{step}
 }
 
+// fixUnknown renames each unknown argument e names in given to the one it
+// meant, or leaves it out, and says what it did.
+func fixUnknown(tool *mcp.Tool, given *jsonx.Obj, e argError) string {
+	props := readSchema(tool.InputSchema).Properties
+	valid := e.valid
+	if valid == nil {
+		valid = slices.Sorted(maps.Keys(props))
+	}
+	var renamed, dropped []string
+	for _, u := range e.unknown {
+		v := given.Pop(u)
+		if tool.Name == "queue" && linkArgStep(given, u, v) {
+			renamed = append(renamed, strconv.Quote(u)+" goes inside links")
+			continue
+		}
+		if u == "by" && slices.Contains(valid, "doc_id") {
+			renamed = append(renamed, `"by" is not needed: doc_id takes a doc_id, title or vault path as it is`)
+			continue
+		}
+		if to := meantArg(u, valid, given.Has); to != "" {
+			if s, isStr := v.(string); isStr && props[to].takes("array") && !props[to].takes("string") {
+				v = []any{s}
+			}
+			given.Set(to, v)
+			renamed = append(renamed, strconv.Quote(u)+" is "+strconv.Quote(to))
+			continue
+		}
+		dropped = append(dropped, u)
+	}
+	var notes []string
+	if len(renamed) > 0 {
+		notes = append(notes, strings.Join(renamed, ", "))
+	}
+	if len(dropped) > 0 {
+		notes = append(notes, fmt.Sprintf("without %s", pystr.Quoted(dropped)))
+	}
+	return strings.Join(notes, "; ")
+}
+
 // findFilters are find's arguments that narrow by a doc field, which agents
 // pass as a by value.
 var findFilters = []string{"system", "project"}
@@ -176,14 +211,47 @@ func want(p prop, msg string) string {
 	return "fixed as the error says"
 }
 
-// closestArg is the declared name an unknown one most plausibly meant: its
-// singular or plural, or the one name within two edits of it.
-func closestArg(u string, valid []string) string {
+// meantArg is the argument of valid, not yet taken by the call, that an
+// unknown name most plausibly meant: its singular or plural, the concept a
+// synonym names, a name agents reach for in its place, or the one name
+// within two edits of it.
+func meantArg(u string, valid []string, taken func(string) bool) string {
+	free := func(v string) bool { return v != u && slices.Contains(valid, v) && !taken(v) }
 	for _, v := range []string{u + "s", strings.TrimSuffix(u, "s")} {
-		if v != u && slices.Contains(valid, v) {
+		if free(v) {
 			return v
 		}
 	}
+	if c := core.ConceptOf(u); free(c) {
+		return c
+	}
+	for _, v := range argSynonyms[u] {
+		if free(v) {
+			return v
+		}
+	}
+	if to := closestArg(u, valid); to != "" && !taken(to) {
+		return to
+	}
+	return ""
+}
+
+// argSynonyms are names agents pass for a declared argument that share no
+// spelling with it, so no edit distance finds them, and that name another
+// concept elsewhere (Concepts holds the ones that never do): each lists the
+// arguments it may mean, in order, and the first the tool takes and the call
+// leaves free is the one. A slug names a doc until doc_id is given, then a
+// section.
+var argSynonyms = map[string][]string{
+	"content": {"body"},
+	"text":    {"body", "query"},
+	"slug":    {"doc_id", "sections", "heading"},
+	"path":    {"relative_path", "doc_id"},
+	"heading": {"sections"},
+}
+
+// closestArg is the one declared name within two edits of an unknown one.
+func closestArg(u string, valid []string) string {
 	if len(u) < 4 {
 		return ""
 	}

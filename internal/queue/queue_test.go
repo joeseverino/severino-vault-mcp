@@ -2,6 +2,7 @@ package queue
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -30,10 +31,12 @@ func TestEveryItemRoundTripsThroughItsLine(t *testing.T) {
 		{ID: "b-16", Kind: "next", Status: "open", Text: "#queue/next at the start, a #plain tag at the end #later"},
 		{ID: "b-17", Kind: "follow-up", Status: "open", Owner: "work_er-2", Text: "Owner with _ and -", Body: "project-x"},
 		{ID: "b-18", Kind: "delegated", Status: "open", Owner: "worker", Agent: "a1", Text: "Worker's piece", Created: "2026-10-22",
-			Base: "feat/store", Owns: []string{"internal/queue", "docs/Work Queue (draft).md"}, BlockedBy: []string{"b-17"},
+			Base: "feat/store", BlockedBy: []string{"b-17"},
 			Extra: []string{"[due:: 2026-11-01]"}},
 		{ID: "b-19", Kind: "next", Status: "closed", Text: "Filed and ticked", Created: "2026-10-01", Resolution: "done",
 			Extra: []string{"[completion:: 2026-10-22]"}},
+		{ID: "b-20", Kind: "next", Status: "open", Text: "Ranked", Created: "2026-10-31", Priority: "high", Extra: []string{"[due:: 2026-11-01]"}},
+		{ID: "b-21", Kind: "next", Status: "closed", Text: "ends like a priority 🔼", Priority: "lowest", Resolution: "done"},
 	}
 	for _, it := range items {
 		if err := it.Validate(); err != nil {
@@ -65,6 +68,11 @@ func TestTextEscapesOnlyWhatAParserWouldRead(t *testing.T) {
 		"a ✅ mark":                 "a ✅ mark",
 		`a \ backslash`:            `a \\ backslash`,
 		"note:: a leading field":   `note\:: a leading field`,
+		"ends ⏫":                   `ends \⏫`,
+		"🔺":                        `\🔺`,
+		"ends 🔽\uFE0F":             "ends \\🔽\uFE0F",
+		"⏬ mid text":               "⏬ mid text",
+		"x🔼":                       "x🔼",
 	} {
 		if got := Escape(text); got != want {
 			t.Errorf("Escape(%q) = %q, want %q", text, got, want)
@@ -133,18 +141,16 @@ func TestATranscriptPathRoundTrips(t *testing.T) {
 
 func TestTheCreatedDateIsTasksOwnField(t *testing.T) {
 	it := Item{ID: "hq-4", Kind: "next", Status: "open", Text: "Filed", BlockedBy: []string{"hq-1"}, Created: "2026-10-22",
-		Base: "main", Owns: []string{"a.go", "b/c.go"}}
-	if got := Format(it); got != "- [ ] Filed #queue/next  [base:: main]  [owns:: a.go,b/c.go]  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-22]" {
+		Base: "main"}
+	if got := Format(it); got != "- [ ] Filed #queue/next  [base:: main]  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-22]" {
 		t.Fatal(got)
 	}
-	typed, ok := Parse("- [ ] Filed #queue/next  [base:: main]  [owns:: a.go, b/c.go]  [id:: hq-4]  [dependsOn:: hq-1]  ➕ 2026-10-22")
+	typed, ok := Parse("- [ ] Filed #queue/next  [base:: main]  [id:: hq-4]  [dependsOn:: hq-1]  ➕ 2026-10-22")
 	if !ok || !reflect.DeepEqual(typed, it) {
 		t.Fatalf("%+v %v", typed, ok)
 	}
 	for _, bad := range []Item{
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Created: "22 Oct"},
-		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Owns: []string{"a,b"}},
-		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Owns: []string{"a]"}},
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Base: "two words"},
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Transcript: "relative/t.jsonl"},
 		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"➕ 2026-10-22"}},
@@ -155,6 +161,96 @@ func TestTheCreatedDateIsTasksOwnField(t *testing.T) {
 	}
 	if _, ok := Parse("- [ ] Twice #queue/next  [id:: hq-6]  [created:: 2026-10-22]  ➕ 2026-10-21"); ok {
 		t.Error("a line with two created dates parsed")
+	}
+}
+
+// A line written while the queue modeled owns still parses: the field is
+// read and dropped, never reaching the text or an extra field, and an extra
+// field may not carry the key, which Parse would drop.
+func TestARetiredOwnsFieldIsReadAndDropped(t *testing.T) {
+	want := Item{ID: "hq-4", Kind: "delegated", Status: "open", Owner: "worker", Text: "Build it", Base: "main", Created: "2026-10-22"}
+	got, ok := Parse("- [ ] Build it #queue/delegated #owner/worker  [base:: main]  [owns:: a,b]  [id:: hq-4]  [created:: 2026-10-22]")
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v %v", got, ok)
+	}
+	if again, ok := Parse(Format(got)); !ok || !reflect.DeepEqual(again, got) {
+		t.Fatalf("%+v %v", again, ok)
+	}
+	if bad := (Item{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"[owns:: a,b]"}}); bad.Validate() == nil {
+		t.Error("an extra owns field validated")
+	}
+}
+
+// The priority is the Tasks plugin's own field, written after created where
+// Tasks reads it; a Tasks priority emoji, with or without its variation
+// selector, reads as the field and is written back as one.
+func TestAPriorityIsTasksOwnField(t *testing.T) {
+	it := Item{ID: "hq-4", Kind: "next", Status: "open", Text: "Ranked", BlockedBy: []string{"hq-1"}, Created: "2026-10-31", Priority: "high"}
+	field := "- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31]  [priority:: high]"
+	if got := Format(it); got != field {
+		t.Fatal(got)
+	}
+	for _, line := range []string{
+		field,
+		"- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31] ⏫",
+		"- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31] ⏫\uFE0F",
+		"- [ ] Ranked #queue/next  [id:: hq-4]  [dependsOn:: hq-1] ⏫ ➕ 2026-10-31",
+		"- [ ] Ranked #queue/next  [priority:: high]  [id:: hq-4]  [dependsOn:: hq-1]  [created:: 2026-10-31]",
+	} {
+		got, ok := Parse(line)
+		if !ok || !reflect.DeepEqual(got, it) {
+			t.Errorf("%q parsed as %+v (%v)", line, got, ok)
+		}
+		if ok && Format(got) != field {
+			t.Errorf("%q rewrites as %s", line, Format(got))
+		}
+	}
+	for emoji, want := range map[string]string{"🔺": "highest", "⏫": "high", "🔼": "medium", "🔽": "low", "⏬": "lowest"} {
+		// A closed line keeps parsing, so doctor still skips it.
+		if got, ok := Parse("- [x] Done #queue/next  [id:: hq-5] " + emoji); !ok || got.Priority != want || got.Status != "closed" {
+			t.Errorf("%s parsed as %+v (%v)", emoji, got, ok)
+		}
+	}
+	for _, line := range []string{
+		"- [ ] Twice #queue/next  [id:: hq-6]  [priority:: high] 🔼",
+		"- [ ] Unknown #queue/next  [id:: hq-6]  [priority:: urgent]",
+		"- [ ] Cased #queue/next  [id:: hq-6]  [priority:: High]",
+	} {
+		if got, ok := Parse(line); ok {
+			t.Errorf("%q parsed as %+v", line, got)
+		}
+	}
+	for _, bad := range []Item{
+		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Priority: "urgent"},
+		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"[priority:: high]"}},
+		{ID: "hq-5", Kind: "next", Status: "open", Text: "x", Extra: []string{"🔼"}},
+	} {
+		if bad.Validate() == nil {
+			t.Errorf("%+v validated", bad)
+		}
+	}
+}
+
+// A priority emoji the Tasks plugin or a person adds at the end of a line
+// keeps the line an item, so the note stays writable.
+func TestATrailingPriorityEmojiKeepsTheLineAnItem(t *testing.T) {
+	for _, line := range []string{
+		"- [ ] Ranked #queue/next  [id:: hq-7]  [created:: 2026-10-31] 🔼",
+		"- [x] Done #queue/next  [id:: hq-7] ⏬",
+	} {
+		if it, ok := Parse(line); !ok || it.ID != "hq-7" {
+			t.Errorf("%q parsed as %+v (%v)", line, it, ok)
+		}
+	}
+}
+
+// An item with no priority sorts between medium and low, as Tasks sorts it.
+func TestRankPlacesNoPriorityBetweenMediumAndLow(t *testing.T) {
+	order := []string{"highest", "high", "medium", "", "low", "lowest"}
+	for i := 1; i < len(order); i++ {
+		if Rank(order[i-1]) >= Rank(order[i]) {
+			t.Errorf("%q ranks %d, not before %q at %d", order[i-1], Rank(order[i-1]), order[i], Rank(order[i]))
+		}
 	}
 }
 
@@ -301,7 +397,8 @@ func TestIDsSplitAtTheLastDash(t *testing.T) {
 
 func FuzzTextRoundTrips(f *testing.F) {
 	for _, s := range []string{"a", `\`, "→", "{x}", "a · b", `\→`, "[k:: v]", "(k:: v)", "x ✅ 2026-10-22", `a\]`, "f(x) (y)", "[a] (b)", "k:: v", "[x (y) k:: v]", "x ✅2026-10-22", "merged (#213)", "landed (b668469b)", "a [k:: v", "a [k:: v] b",
-		"#queue/next", "a #owner/x", "#Queue", "([[n|notes]])", "a ([[n|notes]])", "#queue/next  [id:: x-1]"} {
+		"#queue/next", "a #owner/x", "#Queue", "([[n|notes]])", "a ([[n|notes]])", "#queue/next  [id:: x-1]",
+		"a 🔼", "🔺", "a ⏬\uFE0F", "[priority:: high]", "a ⏫ ➕ 2026-10-22"} {
 		f.Add(s, s)
 	}
 	f.Fuzz(func(t *testing.T, text, resolution string) {
@@ -351,4 +448,59 @@ func TestAnItemShapedLineNeedNotParse(t *testing.T) {
 			t.Errorf("%q", line)
 		}
 	}
+}
+
+// Each scan from the end of a line reads exactly what the end-anchored
+// pattern of the grammar it implements matches there.
+func FuzzTailScansMatchTheGrammarsPatterns(f *testing.F) {
+	tag := regexp.MustCompile(`(?:^|\s)(#((?i:queue|owner))/(\S*))$`)
+	link := regexp.MustCompile(`(?:^|\s)(\(\[\[([^\[\]|#^\r\n]+)\|` + bodyLabel + `\]\]\))$`)
+	date := regexp.MustCompile(`(?:^|\s)((?:✅|❌|📅|⏳|🛫|➕) \d{4}-\d{2}-\d{2})$`)
+	priority := regexp.MustCompile(`(?:^|\s)(([` + string(priorityEmoji) + `])\x{FE0F}?)$`)
+	for _, s := range []string{"", "a #queue/next", "#Queue/", "x\t#OWNER/w-1", "a#queue/x", "#queues/x", "#queue", "#owKer/x",
+		"a ([[n|notes]])", "([[n|notes]])", "a([[n|notes]])", "a ([[|notes]])", "a ([[x]y|notes]])", "a ([[\xff|notes]])",
+		"x ✅ 2026-10-22", "✅ 2026-10-22", "x✅ 2026-10-22", "x ✅  2026-10-22", "x ➕ 2026-1o-22", "x \xe2\x9c 2026-10-22",
+		"a 🔼", "🔺", "a ⏬️", "a🔼", "a ️", "a 🔼️️", "️"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		group := func(re *regexp.Regexp, n int) string {
+			if m := re.FindStringSubmatch(s); m != nil {
+				return m[n]
+			}
+			return ""
+		}
+		raw, ns, rest := tailTag(s)
+		if raw != group(tag, 1) || ns != strings.ToLower(group(tag, 2)) || rest != group(tag, 3) {
+			t.Errorf("tailTag(%q) = %q, %q, %q", s, raw, ns, rest)
+		}
+		if raw, note := tailBodyLink(s); raw != group(link, 1) || note != group(link, 2) {
+			t.Errorf("tailBodyLink(%q) = %q, %q", s, raw, note)
+		}
+		if got := tailEmojiDate(s); got != group(date, 1) {
+			t.Errorf("tailEmojiDate(%q) = %q", s, got)
+		}
+		if raw, r := tailPriority(s); raw != group(priority, 1) || raw != "" && string(r) != group(priority, 2) {
+			t.Errorf("tailPriority(%q) = %q, %q", s, raw, r)
+		}
+	})
+}
+
+// IDsIn finds exactly the matches an unanchored search for RawIDPattern
+// finds, in order.
+func FuzzIDsInMatchesThePattern(f *testing.F) {
+	re := regexp.MustCompile(RawIDPattern)
+	for _, s := range []string{"", "[id:: ex-1]", "(id::ex-2) [id :: ex-3]", "🆔 ex-4 🆔ex-5", "[[id:: ex-6]", "[id:: [id:: ex-7]",
+		"[id:: hq-12-ab]", "[id:: a--1]", "x [ id ::\tex-8-9]", "🆔 🆔 ex-9", "\xf0[id:: ex-10]", "[id:: ex-]", "[id::ex-1[id::ex-2]"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		var want []string
+		for _, m := range re.FindAllStringSubmatch(s, -1) {
+			want = append(want, m[1])
+		}
+		if got := IDsIn(s); !reflect.DeepEqual(got, want) {
+			t.Errorf("IDsIn(%q) = %q, want %q", s, got, want)
+		}
+	})
 }

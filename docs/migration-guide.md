@@ -54,8 +54,8 @@ Create or clean these docs first:
 Then verify:
 
 ```text
-vault://labs/quick-index
-vault://labs/doc/<your-runbook-id>
+read_doc("report-playbook-mcp-index")
+read_doc("<your-runbook-id>")
 find("your operational question")
 ```
 

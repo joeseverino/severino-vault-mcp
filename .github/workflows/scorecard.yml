@@ -10,7 +10,12 @@ on:
     - cron: "23 7 * * 2"
   workflow_dispatch:
 
-permissions: read-all
+# The job grants itself the scopes the analysis uses.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   analysis:
