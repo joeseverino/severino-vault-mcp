@@ -11,7 +11,7 @@ import (
 	"github.com/joeseverino/severino-vault-mcp/v3/internal/vault"
 )
 
-func fixture(t *testing.T) ([]Case, string) {
+func fixture(t testing.TB) ([]Case, string) {
 	t.Helper()
 	root, err := filepath.Abs(filepath.Join("testdata", "vault"))
 	if err != nil {
